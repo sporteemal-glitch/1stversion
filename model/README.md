@@ -25,7 +25,8 @@ python -m putt_model.analyze putt.mp4 --setup setup.json --out result.json --ove
 ```
 
 - `setup.json`: 마커 4개의 중심 위치(mm)와 크기, 홀 위치, 카메라 높이. 예시는 `examples/setup_example.json`.
-- 마커 출력: `python -m tools.make_markers --out markers/` (A4, 100 mm, 100% 배율로 인쇄 후 실제 크기 측정).
+- 마커 출력: `docs/촬영키트/마커_ID0-3_100mm_A4.pdf` (또는 `python -m tools.make_markers`). 배치 예시: `examples/setup_layout_A.json`, `setup_layout_B.json`.
+- 렌즈 보정: `python -m tools.calib_lens board.mov --out lens.json` → 결과를 `setup.json`의 `intrinsics`에 넣음. 체커보드: `docs/촬영키트/체커보드_A4_25mm.pdf`.
 
 ## 검증
 

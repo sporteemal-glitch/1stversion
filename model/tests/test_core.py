@@ -73,3 +73,35 @@ def test_camera_projection_and_parallax():
     fixed = cal.px_to_mat(naive, z_mm=BALL_RADIUS_MM)[0]
     assert np.allclose(fixed, p_ball[0, :2], atol=1e-6)
     assert uv.shape == (1, 2)
+
+
+def test_lens_calibration_recovers_distortion():
+    import cv2
+    from tools.calib_lens import calibrate_from_frames
+    K = np.array([[1380.0, 0, 960], [0, 1380.0, 540], [0, 0, 1]])
+    dist = np.array([-0.05, 0.0, 0, 0, 0])
+    rng = np.random.default_rng(3)
+    frames = []
+    sq = 25.0
+    for _ in range(14):
+        rvec = rng.normal(0, 0.35, 3)
+        tvec = np.array([rng.uniform(-250, 50), rng.uniform(-150, 30), rng.uniform(550, 800)])
+        img = np.full((1080, 1920), 255, np.uint8)
+        for i in range(-1, 9):  # 10 x 7 squares -> 9 x 6 inner corners
+            for j in range(-1, 6):
+                if (i + j) % 2:
+                    continue
+                corners = np.array([[i, j], [i + 1, j], [i + 1, j + 1], [i, j + 1]], float) * sq
+                edge = []
+                for k in range(4):
+                    p0, p1 = corners[k], corners[(k + 1) % 4]
+                    for s in np.linspace(0, 1, 6)[:-1]:
+                        edge.append(p0 + s * (p1 - p0))
+                edge = np.c_[np.array(edge), np.zeros(len(edge))]
+                uv, _ = cv2.projectPoints(edge, rvec, tvec, K, dist)
+                cv2.fillPoly(img, [np.round(uv.reshape(-1, 2) * 4).astype(np.int32)], 0, cv2.LINE_AA, shift=2)
+        frames.append(cv2.GaussianBlur(img, (3, 3), 0))
+    res = calibrate_from_frames(frames, 9, 6, sq)
+    assert res["views"] >= 8
+    assert res["K"][0][0] == pytest.approx(1380, rel=0.02)
+    assert res["dist"][0] == pytest.approx(-0.05, abs=0.02)
