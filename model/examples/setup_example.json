@@ -1,0 +1,11 @@
+{
+  "_comment": "Mat coordinates in mm: x along the putting line from the ball, y to the LEFT. Measure every marker centre on the mat with a tape.",
+  "markers": [
+    {"id": 0, "center_mm": [-350, -650], "size_mm": 100},
+    {"id": 1, "center_mm": [2350, -650], "size_mm": 100},
+    {"id": 2, "center_mm": [2350, 650], "size_mm": 100},
+    {"id": 3, "center_mm": [-350, 650], "size_mm": 100}
+  ],
+  "hole_mm": [2000, 0],
+  "camera_height_mm": 2300
+}
