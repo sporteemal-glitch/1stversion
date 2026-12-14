@@ -71,13 +71,6 @@ class Calibration:
     def px_to_mat(self, uv, z_mm: float = 0.0):
         """Image points -> mat coordinates (mm) of points at height z above the mat."""
         und = self._undist(uv)
-        if self.rvec is not None and self.K is not None:
-            R, _ = cv2.Rodrigues(self.rvec)
-            C = (-R.T @ self.tvec).ravel()
-            n = np.c_[und, np.ones(len(und))] @ np.linalg.inv(self.K).T
-            d = n @ R  # world directions
-            lam = (z_mm - C[2]) / d[:, 2]
-            return C[:2] + lam[:, None] * d[:, :2]
         p0 = cv2.perspectiveTransform(und.reshape(-1, 1, 2), self.H).reshape(-1, 2)
         if z_mm and self.cam_height_mm:
             k = (self.cam_height_mm - z_mm) / self.cam_height_mm
@@ -86,10 +79,6 @@ class Calibration:
 
     def mat_to_px(self, xy, z_mm: float = 0.0):
         xy = np.asarray(xy, np.float64).reshape(-1, 2)
-        if self.rvec is not None and self.K is not None:
-            pts = np.c_[xy, np.full(len(xy), z_mm)]
-            uv, _ = cv2.projectPoints(pts, self.rvec, self.tvec, self.K, self.dist if self.dist is not None else None)
-            return uv.reshape(-1, 2)
         if z_mm and self.cam_height_mm:
             k = (self.cam_height_mm - z_mm) / self.cam_height_mm
             xy = self.nadir_mm + (xy - self.nadir_mm) / k
@@ -111,7 +100,7 @@ class Calibration:
 
     def to_dict(self):
         return {"rms_mm": self.rms_mm, "scale_err_pct": self.scale_err_pct, "n_points": self.n_points,
-                "markers_used": self.markers_used, "mode": "pose" if self.rvec is not None else "homography",
+                "markers_used": self.markers_used, "mode": "undistort+homography" if self.K is not None else "homography",
                 "camera_height_mm": self.cam_height_mm, "nadir_mm": self.nadir_mm.tolist()}
 
 
@@ -168,11 +157,12 @@ def calibrate(frames_bgr, setup: dict, image_size) -> Calibration:
     pp = np.array([[K[0, 2], K[1, 2]]]) if K is not None else np.array([[w / 2, h / 2]])
     nadir = cv2.perspectiveTransform(pp.reshape(-1, 1, 2), H).reshape(2)
     cam_h = setup.get("camera_height_mm")
-    if rvec is not None:
+    if rvec is not None:  # pose only supplies the nadir and, if not measured, the height
         R, _ = cv2.Rodrigues(rvec)
         C = (-R.T @ tvec).ravel()
         nadir = C[:2]
-        cam_h = float(C[2])
+        if not cam_h:
+            cam_h = float(C[2])
     return Calibration(H=H, K=K, dist=dist, rvec=rvec, tvec=tvec, cam_height_mm=cam_h, nadir_mm=np.asarray(nadir),
                        image_size=image_size, rms_mm=rms, scale_err_pct=scale_err, n_points=len(img_pts),
                        markers_used=sorted(use), marker_corners_px={i: found[i] for i in found})

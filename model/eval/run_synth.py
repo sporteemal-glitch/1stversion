@@ -40,11 +40,16 @@ def make_cases(n, seed):
             noise_sigma=float(rng.uniform(1.5, 4.0)),
             seed=int(rng.integers(1_000_000)),
         ))
+    for c in cases:
+        # all four markers (x from -400 to L+400 mm) plus tilt/yaw margin must fit the 1920 px width
+        need = (c["distance_mm"] + 1100) * 1380.0 / 1920
+        if c["distance_mm"] >= 2500:
+            c["cam_height_mm"] = max(c["cam_height_mm"], need + 80)
     return cases
 
 
 def run_case(args):
-    i, case, out = args
+    i, case, out, use_intr = args
     d = Path(out) / f"c{i:03d}"
     d.mkdir(parents=True, exist_ok=True)
     p = SynthParams(**case)
@@ -53,6 +58,9 @@ def run_case(args):
         render(p, d)
     t1 = time.time()
     setup = json.load(open(d / "setup.json"))
+    if use_intr:  # per-phone-model lens profile, measured once with a checkerboard
+        setup["intrinsics"] = {"K": [[p.f_px, 0, p.size[0] / 2], [0, p.f_px, p.size[1] / 2], [0, 0, 1]],
+                               "dist": [p.k1, 0, 0, 0, 0]}
     truth = json.load(open(d / "truth.json"))
     try:
         res, _ = analyze(str(d / "putt.mp4"), setup)
@@ -60,7 +68,7 @@ def run_case(args):
     except Exception as e:  # noqa: BLE001
         res, err = {"status": "error"}, repr(e)
     t2 = time.time()
-    json.dump(res, open(d / "result.json", "w"), indent=2, default=float)
+    json.dump(res, open(d / ("result.json" if use_intr else "result_nointr.json"), "w"), indent=2, default=float)
     m = res.get("metrics", {})
     row = {"case": i, **{k: case[k] for k in ("distance_mm", "direction_deg", "speed_factor", "roll_decel",
                                                 "spin0_ratio", "exposure_s", "cam_height_mm")},
@@ -114,13 +122,14 @@ def main():
     ap.add_argument("--n", type=int, default=24)
     ap.add_argument("--jobs", type=int, default=4)
     ap.add_argument("--seed", type=int, default=1)
+    ap.add_argument("--no-intrinsics", action="store_true", help="analyse without the lens profile")
     a = ap.parse_args()
     out = Path(a.out)
     out.mkdir(parents=True, exist_ok=True)
     cases = make_cases(a.n, a.seed)
     json.dump([{**c, "tilt_deg": list(c["tilt_deg"])} for c in cases], open(out / "cases.json", "w"), indent=1)
     with ProcessPoolExecutor(a.jobs) as ex:
-        rows = list(ex.map(run_case, [(i, c, str(out)) for i, c in enumerate(cases)]))
+        rows = list(ex.map(run_case, [(i, c, str(out), not a.no_intrinsics) for i, c in enumerate(cases)]))
     with open(out / "cases.csv", "w", newline="") as f:
         w = csv.DictWriter(f, fieldnames=list(rows[0].keys()))
         w.writeheader()

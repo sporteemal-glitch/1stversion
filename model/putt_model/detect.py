@@ -116,14 +116,21 @@ def find_resting_balls(bg_white, mat_level, d_px_guess, exclude_mask=None):
     return cands
 
 
-def track_ball(frames_iter, times, detector: BallDetector, start_uv: np.ndarray, max_lost_s=0.25):
-    """Follow the ball from its address position through every frame."""
+def track_ball(frames_iter, times, detector: BallDetector, start_uv: np.ndarray, max_lost_s=0.25,
+               vmax_mps=5.0):
+    """Follow the ball from its address position through every frame.
+
+    Only full-size blobs move the track state; partial blobs (ball half hidden by the
+    putter or hands) are recorded but flagged by their small area ratio. While the ball
+    is not seen the search window grows at the fastest plausible putt speed.
+    """
     tr = Track()
     pos = np.array(start_uv, float)
     vel = np.zeros(2)
     last_t = None
     lost_since = None
     d = detector.d_px
+    vmax_px = vmax_mps * 1000.0 * d / BALL_DIAMETER_MM
     H = W = None
     for k, frame in frames_iter:
         t = times[k]
@@ -132,24 +139,37 @@ def track_ball(frames_iter, times, detector: BallDetector, start_uv: np.ndarray,
         pred = pos + vel * dt
         speed = np.linalg.norm(vel)
         gate = 0.6 * d + 0.6 * speed * max(dt, 1e-3) + 3
+        if lost_since is not None or (dt > 1.5 / 240 and last_t is not None):
+            gate = max(gate, 0.6 * d + 3 + vmax_px * dt)
         r = int(gate + d * 1.5)
         roi = (max(int(pred[0]) - r, 0), max(int(pred[1]) - r, 0), min(int(pred[0]) + r, W), min(int(pred[1]) + r, H))
         if roi[2] <= roi[0] or roi[3] <= roi[1]:
             break
         white = whiteness(frame[roi[1]:roi[3], roi[0]:roi[2]])
         bl = detector.blobs(white, roi, cropped=True)
-        best, bd = None, 1e9
+        full, part = None, None
         for b in bl:
             dd = np.hypot(b.u - pred[0], b.v - pred[1])
-            if dd < gate and dd < bd:
-                best, bd = b, dd
-        if best is None:
+            if dd >= gate:
+                continue
+            ratio = b.area / detector.area0
+            if 0.6 < ratio < 1.6:
+                if full is None or dd < full[1]:
+                    full = (b, dd)
+            elif part is None or dd < part[1]:
+                part = (b, dd)
+        if full is None:
+            if part is not None:  # keep the observation, do not steer by it
+                b = part[0]
+                tr.t.append(t); tr.u.append(b.u); tr.v.append(b.v)
+                tr.area_ratio.append(b.area / detector.area0); tr.frame.append(k)
             if lost_since is None:
                 lost_since = t
             if t - lost_since > max_lost_s:
                 break
             continue
         lost_since = None
+        best = full[0]
         newp = np.array([best.u, best.v])
         if last_t is not None and t > last_t:
             inst = (newp - pos) / (t - last_t)
