@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>이안클린 운영시스템 시안</title>
+<meta name="claude:search" content="청소 용역 업체의 현장직원 앱, 본사 운영 대시보드, 고객사 보고서 포털을 하나의 데이터로 연결한 클릭형 시안입니다. 직원이 체크인, 체크리스트, 작업 사진을 입력해 보고하면 대시보드 판정과 고객 보고서에 바로 반영됩니다. 모든 데이터는 샘플입니다.">
 <style>
 :root{--teal:#0F766E;--teal-d:#0B5A54;--teal-l:#E3F3F0;--ink:#15202B;--sub:#46525C;--mut:#5B6670;--line:#E2E7EA;--bg:#F3F5F6;--warn-bg:#FDF1DF;--warn:#7A4E00;--crit-bg:#FBE4E4;--crit:#A4262C;--blue-bg:#E6EEF8;--blue:#1D4E89}
 *{box-sizing:border-box}
@@ -130,6 +131,7 @@ const fresh=()=>({
 });
 let S;
 try{S=JSON.parse(localStorage.getItem(KEY))||fresh();}catch(e){S=fresh();}
+let askReset=false;
 const save=()=>{try{localStorage.setItem(KEY,JSON.stringify(S));}catch(e){/* 저장 공간 초과 시 무시 */}};
 const set=(p)=>{Object.assign(S,p);save();render();};
 const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -286,13 +288,13 @@ function render(){
   else if(S.view==='hq')main=hq();
   else main=client();
   document.getElementById('app').innerHTML=`<header class="top"><div class="top-in"><div class="brand">${ICON.logo}<div><h1>이안클린 운영시스템 시안</h1><small>현장직원 · 본사 · 고객사가 하나의 데이터를 함께 씁니다 · 샘플 데이터</small></div></div>
-  <div style="display:flex;gap:8px;flex-wrap:wrap"><div class="seg">${views.map(v=>`<button class="${S.view===v[0]?'on':''}" data-a="view" data-v="${v[0]}">${v[1]}${v[0]==='hq'&&pend?`<span class="badge">${pend}</span>`:''}</button>`).join('')}</div><button class="ghost" data-a="reset">시연 처음부터</button></div></div></header><main class="wrap">${main}</main>`;
+  <div style="display:flex;gap:8px;flex-wrap:wrap"><div class="seg">${views.map(v=>`<button class="${S.view===v[0]?'on':''}" data-a="view" data-v="${v[0]}">${v[1]}${v[0]==='hq'&&pend?`<span class="badge">${pend}</span>`:''}</button>`).join('')}</div><button class="ghost" data-a="reset">${askReset?'한 번 더 누르면 초기화':'시연 처음부터'}</button></div></div></header><main class="wrap">${main}</main>`;
 }
 
 /* ---------- 동작 ---------- */
 const A={
   view:e=>set({view:e.dataset.v}),panel:e=>set({panel:e.dataset.v}),filter:e=>set({filter:e.dataset.v}),day:e=>set({day:+e.dataset.i}),
-  reset:()=>{if(confirm('시연 데이터를 처음 상태로 되돌릴까요?')){const v=S.view;S=fresh();S.view=v;save();render();}},
+  reset:()=>{if(!askReset){askReset=true;render();setTimeout(()=>{askReset=false;render();},3000);return;}askReset=false;const v=S.view;S=fresh();S.view=v;save();render();},
   openJob:()=>set({staffScreen:'job'}),staffHome:()=>set({staffScreen:'home'}),
   checkIn:()=>{S.clock=8.85;set({checkedIn:true,inTime:'08:51',log:log('현장직원 김OO','고객사 A 도착 체크인 (위치 확인)')});},
   toggle:e=>{const i=+e.dataset.i;set({checks:S.checks.map((c,k)=>k===i?[c[0],!c[1]]:c)});},
@@ -307,7 +309,7 @@ document.addEventListener('click',ev=>{const b=ev.target.closest('[data-a]');if(
 document.addEventListener('input',ev=>{const k=ev.target.dataset&&ev.target.dataset.in;if(k==='memo'){S.memo=ev.target.value;save();}});
 document.addEventListener('keydown',ev=>{if(ev.key==='Enter'&&ev.target.id==='req')A.send();});
 document.addEventListener('change',async ev=>{const k=ev.target.dataset&&ev.target.dataset.photo;if(!k)return;const urls=(await Promise.all([...ev.target.files].map(shrink))).filter(Boolean);if(!urls.length)return;const p={before:S.photos.before.slice(),after:S.photos.after.slice()};p[k]=p[k].concat(urls);set({photos:p,log:log('현장직원 김OO',(k==='before'?'작업 전':'작업 후')+' 사진 '+urls.length+'장 업로드')});});
-const q=new URLSearchParams(location.search);if(q.get('view'))S.view=q.get('view');
+const q=new URLSearchParams(location.search);const hv=location.hash.slice(1);if(['split','staff','hq','client'].includes(hv))S.view=hv;else if(q.get('view'))S.view=q.get('view');
 render();
 })();
 </script>
