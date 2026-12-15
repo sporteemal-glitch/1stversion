@@ -1,0 +1,315 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>이안클린 운영시스템 시안</title>
+<style>
+:root{--teal:#0F766E;--teal-d:#0B5A54;--teal-l:#E3F3F0;--ink:#15202B;--sub:#46525C;--mut:#5B6670;--line:#E2E7EA;--bg:#F3F5F6;--warn-bg:#FDF1DF;--warn:#7A4E00;--crit-bg:#FBE4E4;--crit:#A4262C;--blue-bg:#E6EEF8;--blue:#1D4E89}
+*{box-sizing:border-box}
+body{margin:0;font-family:"Pretendard","Apple SD Gothic Neo","Malgun Gothic","Noto Sans KR","WenQuanYi Zen Hei",system-ui,sans-serif;color:var(--ink);background:#E9EDEF;font-size:14px}
+button,input,textarea{font-family:inherit;font-size:inherit}
+button{cursor:pointer}
+h1,h2,h3{margin:0}
+.top{background:#fff;border-bottom:1px solid var(--line)}
+.top-in{max-width:1440px;margin:0 auto;padding:12px 20px;display:flex;flex-wrap:wrap;gap:12px;align-items:center;justify-content:space-between}
+.brand{display:flex;gap:10px;align-items:center}
+.brand h1{font-size:18px}.brand small{display:block;color:var(--mut);font-size:12px}
+.seg{display:flex;flex-wrap:wrap;gap:4px;background:#DCE2E5;padding:4px;border-radius:10px}
+.seg button{min-height:40px;padding:0 14px;border:0;border-radius:8px;background:transparent;color:#2B3640}
+.seg button.on{background:#fff;color:var(--teal-d);font-weight:700;box-shadow:0 1px 2px rgba(0,0,0,.08)}
+.badge{display:inline-flex;min-width:20px;height:20px;padding:0 6px;border-radius:10px;background:#DC3C3D;color:#fff;font-size:12px;align-items:center;justify-content:center;margin-left:6px}
+.ghost{min-height:40px;padding:0 14px;border:1px solid #D5DCE0;border-radius:10px;background:#fff}
+.wrap{max-width:1440px;margin:0 auto;padding:18px 20px 40px}
+.split{display:flex;flex-wrap:wrap;gap:20px;align-items:flex-start}
+.left{flex:0 0 406px;max-width:100%;display:flex;flex-direction:column;gap:14px}
+.right{flex:999 1 640px;min-width:0;display:flex;flex-direction:column;gap:10px}
+.cap{font-size:13px;font-weight:700;color:var(--sub)}
+.phone{width:390px;max-width:100%;height:844px;border:8px solid #1F2A33;border-radius:36px;overflow:hidden;background:var(--bg);display:flex;flex-direction:column}
+.phone.solo{margin:0 auto}
+.card{background:#fff;border:1px solid var(--line);border-radius:12px;padding:16px}
+.chip{display:inline-flex;align-items:center;gap:6px;padding:3px 10px;border-radius:999px;font-size:12px;font-weight:700;white-space:nowrap}
+.dot{width:8px;height:8px;border-radius:4px;display:inline-block}
+.btn{min-height:48px;border:0;border-radius:12px;background:var(--teal);color:#fff;font-weight:700;font-size:15px;width:100%}
+.btn:disabled{background:#D5DCE0;color:var(--sub);cursor:not-allowed}
+.btn.sm{min-height:36px;width:auto;padding:0 12px;font-size:13px;border-radius:8px;background:var(--ink)}
+.btn.line{background:#fff;color:var(--ink);border:1px solid #D5DCE0}
+/* staff */
+.s-head{background:var(--teal);color:#fff;padding:24px 18px 18px}
+.s-head small{opacity:.9;font-size:13px}
+.s-stats{display:flex;gap:8px;margin-top:12px}
+.s-stats div{flex:1;background:rgba(255,255,255,.14);border-radius:10px;padding:8px 10px;font-size:12px}
+.s-stats b{display:block;font-size:19px}
+.scroll{flex:1;min-height:0;overflow-y:auto;padding:14px;display:flex;flex-direction:column;gap:10px}
+.notice{background:#FFF7E6;border:1px solid #F5D9A0;border-radius:12px;padding:10px 12px;font-size:13px;line-height:1.5}
+.job{background:#fff;border:1px solid var(--line);border-radius:14px;padding:14px;display:flex;flex-direction:column;gap:10px}
+.job .t{font-size:13px;color:var(--mut)}.job .n{font-size:16px;font-weight:700}
+.bar{background:#fff;border-bottom:1px solid var(--line);padding:8px;display:flex;align-items:center;gap:4px}
+.icon-btn{width:44px;height:44px;border:0;background:transparent;display:flex;align-items:center;justify-content:center}
+.sec{background:#fff;border:1px solid var(--line);border-radius:14px;padding:14px}
+.sec h3{font-size:15px;margin-bottom:8px}
+.check{display:flex;align-items:center;gap:10px;min-height:44px;padding:0 10px;border:1px solid var(--line);border-radius:10px;background:#fff;text-align:left;width:100%;margin-bottom:6px;color:var(--ink)}
+.box{width:20px;height:20px;border-radius:5px;border:2px solid #9AA5AE;flex:none;display:flex;align-items:center;justify-content:center}
+.box.on{background:var(--teal);border-color:var(--teal)}
+.ph-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+.ph-btn{min-height:84px;border:1px dashed #9AA5AE;border-radius:12px;background:#F7F9FA;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;font-size:13px;cursor:pointer}
+.ph-btn input{display:none}
+.thumbs{display:flex;gap:6px;flex-wrap:wrap;margin-top:8px}
+.thumbs img{width:56px;height:56px;object-fit:cover;border-radius:8px;border:1px solid var(--line)}
+textarea{width:100%;border:1px solid #D5DCE0;border-radius:10px;padding:10px;resize:none}
+.miss{font-size:13px;color:#92400E;background:var(--warn-bg);border-radius:10px;padding:10px 12px;line-height:1.5}
+.foot{background:#fff;border-top:1px solid var(--line);padding:10px 14px 14px}
+.tabbar{background:#fff;border-top:1px solid var(--line);display:grid;grid-template-columns:repeat(4,1fr);padding:2px 4px 10px}
+.tabbar button{min-height:50px;border:0;background:transparent;font-size:11px;color:var(--mut);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px}
+.tabbar button.on{color:var(--teal);font-weight:700}
+.link{border:0;background:transparent;color:var(--teal);text-decoration:underline;padding:4px 0;font-size:12px}
+/* dashboard */
+.kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:10px}
+.kpi{background:#fff;border:1px solid var(--line);border-radius:12px;padding:12px 14px}
+.kpi .l{font-size:13px;color:var(--mut);display:flex;gap:6px;align-items:center}
+.kpi .v{font-size:28px;font-weight:700}
+.kpi .s{font-size:12px;color:var(--mut)}
+.row2{display:flex;flex-wrap:wrap;gap:16px;align-items:flex-start}
+.grow{flex:999 1 560px;min-width:0}.side{flex:1 1 320px;min-width:0}
+.legend{display:flex;flex-wrap:wrap;gap:12px;font-size:12px;color:var(--sub)}
+.legend span{display:flex;align-items:center;gap:6px}.legend i{display:inline-block}
+.tl{min-width:560px;padding-right:18px}
+.tl-row{display:flex;align-items:center;height:36px;border-top:1px solid #F0F2F4}
+.tl-name{width:160px;flex:none;font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;padding-right:8px}
+.tl-track{flex:1;position:relative;height:36px}
+.tl-plan{position:absolute;top:8px;height:20px;background:var(--line);border-radius:4px}
+.tl-act{position:absolute;top:15px;height:6px;border-radius:3px}
+.tl-now{position:absolute;top:0;bottom:0;width:2px;background:#DC3C3D}
+.tl-grid{position:absolute;top:0;bottom:0;width:1px;background:#F0F2F4}
+.tl-axis{position:relative;height:16px;margin-left:160px;font-size:11px;color:var(--mut)}
+.tl-axis span{position:absolute;transform:translateX(-50%);white-space:nowrap}
+.alert{border:1px solid var(--line);border-radius:10px;padding:12px;margin-bottom:10px}
+.alert .h{display:flex;gap:6px;align-items:center;font-size:12px;font-weight:700}
+.alert .ti{font-size:14px;font-weight:700;margin-top:6px}
+.alert .d{font-size:13px;color:var(--sub);margin-top:2px;line-height:1.5}
+.alert .a{display:flex;gap:6px;margin-top:10px;flex-wrap:wrap}
+table.t{width:100%;min-width:820px;border-collapse:separate;border-spacing:0;font-size:14px}
+.t th,.t td{border-bottom:1px solid #EEF1F3;padding:10px;text-align:left}
+.t thead th{color:var(--mut);font-size:13px;font-weight:500;border-bottom-color:var(--line)}
+.heat{display:grid;grid-template-columns:160px repeat(7,minmax(0,1fr));gap:2px;margin-bottom:2px;min-width:520px}
+.heat .c{height:28px;border-radius:4px;display:flex;align-items:center;justify-content:center;font-size:12px;font-weight:700}
+.bad{color:var(--crit);font-weight:700}
+/* client */
+.days button{min-height:44px;border:0;border-radius:8px;background:transparent;text-align:left;padding:0 12px;width:100%}
+.days button.on{background:var(--teal-l);color:var(--teal-d);font-weight:700}
+.photos{display:grid;grid-template-columns:repeat(auto-fill,minmax(130px,1fr));gap:8px}
+.photos div{aspect-ratio:4/3;border-radius:10px;background-size:cover;background-position:center;display:flex;align-items:flex-end;padding:6px}
+.photos span{background:rgba(255,255,255,.85);border-radius:6px;padding:2px 6px;font-size:12px;font-weight:500}
+.msg{font-size:14px;line-height:1.5;padding:10px 12px;border-radius:10px;background:var(--bg);margin-bottom:8px}
+.msg.hq{background:var(--teal-l)}
+.req{display:flex;gap:8px;flex-wrap:wrap}
+.req input{flex:1 1 240px;min-height:44px;border:1px solid #D5DCE0;border-radius:10px;padding:0 12px}
+.steps{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:10px}
+.steps li{background:#fff;border:1px solid var(--line);border-radius:12px;padding:10px 12px;display:flex;gap:10px;font-size:13px;line-height:1.5}
+.steps .n{flex:none;width:26px;height:26px;border-radius:13px;background:#E6EAEC;display:flex;align-items:center;justify-content:center;font-weight:700}
+.steps .n.ok{background:var(--teal);color:#fff}
+.log div{font-size:13px;line-height:1.45;display:flex;gap:8px;margin-bottom:4px}
+.log span:first-child{color:var(--mut);width:40px;flex:none}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
+@media (max-width:700px){.wrap{padding:12px}.phone{border:0;border-radius:0;height:calc(100vh - 120px);width:100%}}
+</style>
+</head>
+<body>
+<div id="app"></div>
+<script>
+(function(){
+const KEY='ianclean-demo-v1';
+const fresh=()=>({
+  view:'split',panel:'hq',staffScreen:'home',day:0,filter:'all',
+  clock:8.75,checkedIn:false,inTime:'',endTime:'',submitted:false,memo:'',
+  photos:{before:[],after:[]},
+  checks:[['사무실 바닥 진공·물걸레',false],['화장실 세면대·변기 소독',false],['탕비실 정리·싱크대 세척',false],['쓰레기 수거·분리배출',false],['3층 회의실 집중 청소 (공지)',false]],
+  msgs:[{id:'m1',who:'고객사 A 담당자',time:'12/15 18:20',text:'3층 회의실은 내일 외부 손님이 오셔서 꼼꼼히 부탁드립니다.',answered:true},{id:'m2',who:'이안클린',time:'12/15 18:42',text:'확인했습니다. 내일 작업 시 반영하겠습니다.'}],
+  notices:[{from:'본사 공지',text:'고객사 A 3층 회의실은 오늘 외부 손님 방문 예정. 꼼꼼히 부탁드립니다.'}],
+  acked:{},log:[]
+});
+let S;
+try{S=JSON.parse(localStorage.getItem(KEY))||fresh();}catch(e){S=fresh();}
+const save=()=>{try{localStorage.setItem(KEY,JSON.stringify(S));}catch(e){/* 저장 공간 초과 시 무시 */}};
+const set=(p)=>{Object.assign(S,p);save();render();};
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const hm=h=>{const H=Math.floor(h),M=Math.round((h-H)*60);return String(H).padStart(2,'0')+':'+String(M).padStart(2,'0');};
+const log=(who,text)=>S.log.concat([{time:hm(S.clock),who,text}]);
+const ICON={
+  check:'<svg width="14" height="14" viewBox="0 0 20 20"><path d="M5 10.5l3.2 3L15 6.5" stroke="#fff" stroke-width="2.4" fill="none" stroke-linecap="round"/></svg>',
+  cam:'<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#46525C" stroke-width="1.8"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></svg>',
+  back:'<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#15202B" stroke-width="2" stroke-linecap="round"><path d="M15 5l-7 7 7 7"/></svg>',
+  logo:'<svg width="30" height="30" viewBox="0 0 28 28"><rect width="28" height="28" rx="7" fill="#0F766E"/><path d="M8 15.5l4 4 8-10" stroke="#fff" stroke-width="2.4" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>',
+  crit:'<svg width="14" height="14" viewBox="0 0 16 16"><circle cx="8" cy="8" r="7" fill="#DC3C3D"/><path d="M5.5 5.5l5 5M10.5 5.5l-5 5" stroke="#fff" stroke-width="1.8"/></svg>',
+  warn:'<svg width="14" height="14" viewBox="0 0 16 16"><path d="M8 1.5L15 14H1z" fill="#FBB315"/><path d="M8 6v4M8 11.5v1" stroke="#0B0B0B" stroke-width="1.6"/></svg>',
+  ok:'<svg width="14" height="14" viewBox="0 0 16 16"><circle cx="8" cy="8" r="7" fill="#0F766E"/><path d="M4.8 8.3l2.2 2.1 4.2-4.5" stroke="#fff" stroke-width="1.8" fill="none"/></svg>'
+};
+
+/* ---------- 사진: 축소 후 저장 ---------- */
+function shrink(file){return new Promise(res=>{const r=new FileReader();r.onload=()=>{const img=new Image();img.onload=()=>{const m=640,k=Math.min(1,m/Math.max(img.width,img.height));const c=document.createElement('canvas');c.width=Math.round(img.width*k);c.height=Math.round(img.height*k);c.getContext('2d').drawImage(img,0,0,c.width,c.height);res(c.toDataURL('image/jpeg',0.7));};img.onerror=()=>res(null);img.src=r.result;};r.readAsDataURL(file);});}
+function sample(kind,n){const c=document.createElement('canvas');c.width=480;c.height=360;const g=c.getContext('2d');g.fillStyle=kind==='before'?'#C9BFAE':'#BFDCD7';g.fillRect(0,0,480,360);g.fillStyle=kind==='before'?'#A89A82':'#8EC3BB';g.fillRect(0,250,480,110);g.fillRect(60,90,140,160);g.fillRect(270,60,150,190);g.fillStyle='#15202B';g.font='bold 28px sans-serif';g.fillText((kind==='before'?'작업 전 ':'작업 후 ')+n,24,44);g.font='18px sans-serif';g.fillText('샘플 사진',24,72);return c.toDataURL('image/jpeg',0.7);}
+
+/* ---------- 현장직원 앱 ---------- */
+function staff(solo){
+  const done=S.checks.filter(c=>c[1]).length,nb=S.photos.before.length,na=S.photos.after.length;
+  const miss=[];if(!S.checkedIn)miss.push('도착 체크인');if(done<S.checks.length)miss.push('체크리스트 '+(S.checks.length-done)+'개 남음');if(nb<1)miss.push('작업 전 사진');if(na<2)miss.push('작업 후 사진 '+(2-na)+'장 더');
+  let scr=S.staffScreen;if(scr==='done'&&!S.submitted)scr='home';
+  let body='';
+  if(scr==='home'){
+    const st=S.submitted?['완료','var(--teal-l)','var(--teal-d)']:S.checkedIn?['진행 중','var(--warn-bg)','#92400E']:['다음','var(--blue-bg)','var(--blue)'];
+    body=`<div class="scroll" style="padding:0;gap:0"><div class="s-head"><small>12월 16일 (수)</small><h2 style="font-size:21px;margin-top:4px">김OO 님, 오늘 현장 2곳</h2>
+    <div class="s-stats"><div>완료<b>${S.submitted?1:0}</b></div><div>남은 현장<b>${S.submitted?1:2}</b></div><div>본사 알림<b>${S.notices.length}</b></div></div></div>
+    <div class="scroll" style="overflow:visible">
+    ${S.notices.slice().reverse().map(n=>`<div class="notice"><b>${esc(n.from)}</b> · ${esc(n.text)}</div>`).join('')}
+    <h3 style="font-size:15px;margin-top:4px">오늘 일정</h3>
+    <div class="job"><div style="display:flex;justify-content:space-between;gap:8px"><div><div class="t">08:50 · 정기 청소</div><div class="n">고객사 A · 본사 사무실</div><div class="t">4층 전체 · 3층 회의실</div></div><span class="chip" style="background:${st[1]};color:${st[2]};align-self:flex-start">${st[0]}</span></div>
+    ${S.submitted?'':`<button class="btn" data-a="openJob">${S.checkedIn?'이어서 작업하기':'작업 시작'}</button>`}</div>
+    <div class="job"><div style="display:flex;justify-content:space-between;gap:8px"><div><div class="t">13:00 · 입주 청소</div><div class="n">고객사 E · 신축 입주</div><div class="t">3인 1조 · 장비 차량 지참</div></div><span class="chip" style="background:${S.submitted?'var(--blue-bg)':'#EEF1F3'};color:${S.submitted?'var(--blue)':'var(--sub)'};align-self:flex-start">${S.submitted?'다음':'예정'}</span></div></div>
+    </div></div>`;
+  }else if(scr==='job'){
+    body=`<div class="bar"><button class="icon-btn" data-a="staffHome" aria-label="뒤로">${ICON.back}</button><div><div style="font-weight:700;font-size:16px">고객사 A · 본사 사무실</div><div style="font-size:12px;color:var(--mut)">정기 청소 · 08:50–10:00 · 4층 전체</div></div></div>
+    <div class="scroll">
+    <div class="sec"><h3>1. 현장 도착</h3>${S.checkedIn?`<div style="color:var(--teal-d);font-weight:500;display:flex;gap:8px;align-items:center">${ICON.ok} ${S.inTime} 도착 기록 · 현장 위치 확인됨</div>`:`<button class="btn" data-a="checkIn">도착 체크인 (시간·위치 기록)</button>`}</div>
+    <div class="sec"><h3>2. 체크리스트 <span style="color:var(--mut);font-weight:400">${done}/${S.checks.length}</span></h3>
+    ${S.checks.map((c,i)=>`<button class="check" data-a="toggle" data-i="${i}"><span class="box ${c[1]?'on':''}">${c[1]?ICON.check:''}</span>${esc(c[0])}</button>`).join('')}</div>
+    <div class="sec"><h3>3. 현장 사진</h3><div style="font-size:12px;color:var(--mut);margin:-4px 0 10px">기준: 작업 전 1장 이상, 작업 후 2장 이상 · 휴대폰에서는 카메라가 열립니다</div>
+    <div class="ph-grid"><label class="ph-btn">${ICON.cam}<span>작업 전 촬영</span><b>${nb}장</b><input type="file" accept="image/*" capture="environment" multiple data-photo="before"></label>
+    <label class="ph-btn">${ICON.cam}<span>작업 후 촬영</span><b>${na}장</b><input type="file" accept="image/*" capture="environment" multiple data-photo="after"></label></div>
+    <div class="thumbs">${S.photos.before.concat(S.photos.after).map(u=>`<img src="${u}" alt="현장 사진">`).join('')}</div>
+    <button class="link" data-a="samplePhotos">사진 없이 시연: 샘플 사진 넣기</button></div>
+    <div class="sec"><label for="memo" style="display:block;font-size:15px;font-weight:700;margin-bottom:8px">4. 특이사항 (선택)</label><textarea id="memo" rows="2" data-in="memo" placeholder="예: 탕비실 배수구 막힘, 관리실 전달 필요">${esc(S.memo)}</textarea></div>
+    ${miss.length?`<div class="miss">보고 전 확인: ${miss.join(' · ')}</div>`:''}
+    </div><div class="foot"><button class="btn" data-a="submit" ${miss.length?'disabled':''}>작업 완료 보고 전송</button></div>`;
+  }else{
+    body=`<div class="scroll" style="background:#fff;align-items:center;text-align:center;padding:40px 22px 20px;gap:14px">
+    <svg width="72" height="72" viewBox="0 0 72 72"><circle cx="36" cy="36" r="34" fill="#E3F3F0"/><path d="M22 37l9 9 19-20" stroke="#0F766E" stroke-width="5" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>
+    <h2 style="font-size:22px">보고가 전송되었습니다</h2><p style="margin:0;color:var(--mut);line-height:1.6">고객사 포털에 게시되었고<br>본사 대시보드에 반영되었습니다.</p>
+    <div style="width:100%;border:1px solid var(--line);border-radius:14px;padding:14px;display:grid;grid-template-columns:1fr 1fr;gap:12px;text-align:left;font-size:13px;color:var(--mut)">
+    <div>도착<br><b style="font-size:16px;color:var(--ink)">${S.inTime}</b></div><div>완료<br><b style="font-size:16px;color:var(--ink)">${S.endTime}</b></div>
+    <div>사진<br><b style="font-size:16px;color:var(--ink)">${nb+na}장</b></div><div>체크리스트<br><b style="font-size:16px;color:var(--ink)">${done}/${S.checks.length}</b></div></div>
+    <div style="flex:1"></div><button class="btn" data-a="staffHome">다음 현장 보기 · 고객사 E 13:00</button></div>`;
+  }
+  return `<div class="phone ${solo?'solo':''}">${body}<nav class="tabbar" aria-label="하단 메뉴"><button class="on" data-a="staffHome">오늘</button><button>일정</button><button>알림</button><button>내 정보</button></nav></div>`;
+}
+
+/* ---------- 본사 대시보드 ---------- */
+function hq(){
+  const NOW=S.clock,START=6,SPAN=16,pct=h=>((h-START)/SPAN*100).toFixed(2)+'%';
+  const nb=S.photos.before.length,na=S.photos.after.length;
+  const sites=[
+    {name:'고객사 B · 2층 병원',staff:'이OO',p0:6.5,p1:8,a0:6.47,a1:7.92,ph:4,need:3,ck:6,ckN:6,hist:'ooonoo'},
+    {name:'고객사 G · 카페',staff:'한OO',p0:6,p1:7,a0:5.97,a1:6.83,ph:1,need:3,ck:5,ckN:5,hist:'owoowo'},
+    {name:'고객사 A · 본사 사무실',staff:'김OO',p0:8.8334,p1:10,a0:S.checkedIn?8.85:null,a1:S.submitted?9.95:null,ph:nb+na,need:3,ck:S.checks.filter(c=>c[1]).length,ckN:S.checks.length,hist:'oonnoo'},
+    {name:'고객사 H · 오피스텔 공용부',staff:'윤OO',p0:7,p1:8.5,a0:7.08,a1:8.33,ph:3,need:3,ck:4,ckN:6,hist:'oowooo'},
+    {name:'고객사 F · 물류센터 사무동',staff:'정OO',p0:7.5,p1:9.5,a0:null,a1:null,ph:0,need:3,ck:0,ckN:6,hist:'oonnoo'},
+    {name:'고객사 C · 상가 공용부',staff:'박OO',p0:8,p1:9.5,a0:8.35,a1:null,ph:1,need:3,ck:2,ckN:5,hist:'ooonow'},
+    {name:'고객사 E · 신축 입주',staff:'김OO 외 2',p0:13,p1:18,a0:null,a1:null,ph:0,need:6,ck:0,ckN:12,hist:'nnnnnn'},
+    {name:'고객사 D · 학원',staff:'최OO',p0:21,p1:22,a0:null,a1:null,ph:0,need:3,ck:0,ckN:5,hist:'ooonoo'}
+  ].map(x=>{const started=NOW>x.p0,done=x.a1!=null,late=x.a0!=null?(x.a0-x.p0)*60:null,issues=[];let v='wait';
+    if(started){if(x.a0==null){v=(NOW-x.p0)*60>=30?'crit':'warn';issues.push('미체크인');}else{if(late>=15)issues.push('지연 '+Math.round(late)+'분');if(done&&x.ph<x.need)issues.push('사진 미달');if(done&&x.ck<x.ckN)issues.push('체크리스트 미완료');v=issues.length?'warn':(done?'ok':'prog');}}
+    return Object.assign(x,{started,done,late,issues,v});});
+  const V={ok:['정상','var(--teal-l)','var(--teal-d)','#0F766E'],warn:['주의','var(--warn-bg)','var(--warn)','#FBB315'],crit:['이상','var(--crit-bg)','var(--crit)','#DC3C3D'],prog:['진행 중','var(--blue-bg)','var(--blue)','#3B6FB6'],wait:['대기','#EEF1F3','var(--sub)','#9AA5AE']};
+  const issue=x=>x.v==='warn'||x.v==='crit';
+  const shown=S.filter==='issues'?sites.filter(issue):sites;
+  const cnt=k=>sites.filter(x=>x.v===k).length;
+  const kpis=[['오늘 배정 현장',sites.length,'직원 7명 투입','#9AA5AE'],['완료 · 정상',cnt('ok'),'보고서 고객 게시 완료','#0F766E'],['진행 중',cnt('prog')+sites.filter(x=>x.v==='warn'&&!x.done&&x.a0!=null).length,'체크인 후 작업 중','#3B6FB6'],['주의',cnt('warn'),'지연·사진·체크리스트','#FBB315'],['이상',cnt('crit'),'즉시 확인 필요','#DC3C3D']];
+  const ticks=[];for(let h=6;h<=22;h+=2)ticks.push(h);
+  const fLate=Math.round((NOW-7.5)*60);
+  const base=[
+    {id:'f',v:'crit',time:'08:00',title:'고객사 F · 물류센터 사무동 미체크인',d:'예정 07:30, '+fLate+'분 경과. 담당 정OO 연락 및 대체 인력 확인 필요.',act:'담당자에게 전화',note:'고객사 F 미체크인 건 담당자 연락'},
+    {id:'cq',v:'crit',time:'어제 17:40',title:'고객사 C 요청 15시간째 미답변',d:'"1층 출입구 앞 낙엽 쓸어주실 수 있나요?"',act:'답변 작성',note:'고객사 C 요청 답변'},
+    {id:'c',v:'warn',time:'08:21',title:'고객사 C · 상가 공용부 21분 지연 체크인',d:'담당 박OO. 다음 일정에 영향이 있는지 확인.',act:'사유 확인',note:'고객사 C 지연 사유 확인'},
+    {id:'g',v:'warn',time:'06:50',title:'고객사 G · 카페 사진 기준 미달',d:'작업 전 1장, 작업 후 0장. 고객 게시 전 보완 요청.',act:'보완 요청',note:'고객사 G 사진 보완 요청'},
+    {id:'h',v:'warn',time:'08:20',title:'고객사 H · 체크리스트 4/6 보고',d:'미완료: 주차장 입구 물청소, 엘리베이터 거울. 사유 메모 없음.',act:'사유 확인',note:'고객사 H 체크리스트 사유 확인'}
+  ].map(a=>Object.assign(a,{done:!!S.acked[a.id],kind:'base'}));
+  const reqs=S.msgs.filter(m=>m.who==='고객사 A 담당자'&&!m.answered).map(m=>({id:m.id,v:'warn',time:m.time,title:'고객사 A 신규 요청',d:'"'+m.text+'"',act:'직원에게 전달 + 답변',done:false,kind:'req'}));
+  const alerts=reqs.concat(base).sort((a,b)=>a.done===b.done?0:a.done?1:-1);
+  const open=alerts.filter(a=>!a.done).length;
+  const heatC={o:['#D9F2DD','#006C10','✓','정상'],w:['#FDEFC8','#7A4E00','!','주의'],x:['#F9DADA','#A4262C','×','이상·누락'],n:['#F3F5F6','#5B6670','–','일정 없음']};
+  const days=['12/10 목','12/11 금','12/12 토','12/13 일','12/14 월','12/15 화','12/16 수'];
+  return `<div style="display:flex;flex-direction:column;gap:16px">
+  <div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:flex-end;gap:10px"><div><div style="font-size:13px;color:var(--mut)">본사 관리자 · 샘플 데이터</div><h2 style="font-size:24px">일일 작업 모니터링</h2><div style="font-size:13px;color:var(--mut);margin-top:2px">2026년 12월 16일 (수) · 기준 시각 ${hm(NOW)} · 현장직원 보고가 들어오는 즉시 갱신</div></div>
+  <div class="seg"><button class="${S.filter==='all'?'on':''}" data-a="filter" data-v="all">전체 현장</button><button class="${S.filter==='issues'?'on':''}" data-a="filter" data-v="issues">주의·이상만</button></div></div>
+  <div class="kpis">${kpis.map(k=>`<div class="kpi"><div class="l"><span class="dot" style="background:${k[3]}"></span>${k[0]}</div><div class="v">${k[1]}</div><div class="s">${k[2]}</div></div>`).join('')}</div>
+  <div class="row2"><div class="card grow"><div style="display:flex;flex-wrap:wrap;justify-content:space-between;gap:8px;margin-bottom:10px"><h3 style="font-size:16px">오늘 작업 타임라인</h3>
+  <div class="legend"><span><i style="width:18px;height:10px;border-radius:3px;background:var(--line)"></i>예정</span><span><i style="width:18px;height:6px;border-radius:3px;background:#0F766E"></i>실제 작업</span><span><i style="width:18px;height:6px;border-radius:3px;background:#7CC4BC"></i>진행 중</span><span><i style="width:2px;height:12px;background:#DC3C3D"></i>현재</span></div></div>
+  <div style="overflow-x:auto"><div class="tl"><div class="tl-axis">${ticks.map(h=>`<span style="left:${pct(h)}">${String(h).padStart(2,'0')}시</span>`).join('')}</div>
+  ${shown.map(x=>{const end=x.a1!=null?x.a1:NOW;return `<div class="tl-row"><div class="tl-name">${x.name}</div><div class="tl-track">${ticks.map(h=>`<i class="tl-grid" style="left:${pct(h)}"></i>`).join('')}<div class="tl-plan" title="예정 ${hm(x.p0)}–${hm(x.p1)}" style="left:${pct(x.p0)};width:${(x.p1-x.p0)/SPAN*100}%"></div>${x.a0!=null?`<div class="tl-act" title="실제 ${hm(x.a0)}–${x.a1!=null?hm(x.a1):'진행 중'}" style="left:${pct(x.a0)};width:${(end-x.a0)/SPAN*100}%;background:${x.a1!=null?'#0F766E':'#7CC4BC'}"></div>`:''}<i class="tl-now" style="left:${pct(NOW)}"></i></div></div>`;}).join('')}</div></div></div>
+  <div class="card side"><h3 style="font-size:16px">확인 필요 <span style="color:var(--mut);font-weight:400">${open}건</span></h3><div style="font-size:12px;color:var(--mut);margin:2px 0 12px">알림이 흘러가지 않고, 처리할 때까지 남아 있습니다.</div>
+  ${alerts.map(a=>{const c=a.done?['#fff','var(--teal-d)',ICON.ok,'처리 완료']:a.v==='crit'?['#FFF7F7','var(--crit)',ICON.crit,'이상']:['#FFFCF4','var(--warn)',ICON.warn,'주의'];
+    return `<div class="alert" style="background:${c[0]}"><div class="h" style="color:${c[1]}">${c[2]}<span>${c[3]}</span><span style="color:var(--mut);font-weight:400">· ${esc(a.time)}</span></div><div class="ti">${esc(a.title)}</div><div class="d">${esc(a.d)}</div>${a.done?'':`<div class="a"><button class="btn sm" data-a="${a.kind==='req'?'forward':'ack'}" data-id="${a.id}">${a.act}</button><button class="btn sm line" data-a="${a.kind==='req'?'reqAck':'ack'}" data-id="${a.id}">확인 처리</button></div>`}</div>`;}).join('')}</div></div>
+  <div class="card"><h3 style="font-size:16px;margin-bottom:10px">현장별 작업 점검</h3><div style="overflow-x:auto"><table class="t"><thead><tr><th style="width:22%">현장</th><th>담당</th><th>예정</th><th>도착 체크인</th><th>완료</th><th>사진</th><th>체크리스트</th><th style="width:16%">판정</th></tr></thead><tbody>
+  ${shown.map(x=>{const v=V[x.v],lateBad=x.late!=null&&x.late>=15,noIn=x.started&&x.a0==null,phBad=x.done&&x.ph<x.need,ckBad=x.done&&x.ck<x.ckN;
+   return `<tr><td style="font-weight:500">${x.name}</td><td>${x.staff}</td><td style="color:var(--sub)">${hm(x.p0)}–${hm(x.p1)}</td><td class="${lateBad||noIn?'bad':''}">${x.a0!=null?hm(x.a0)+(lateBad?' (+'+Math.round(x.late)+'분)':''):(noIn?'미체크인':'—')}</td><td style="color:var(--sub)">${x.a1!=null?hm(x.a1):(x.a0!=null?'작업 중':'—')}</td><td class="${phBad?'bad':''}">${x.started?x.ph+'/'+x.need:'—'}</td><td class="${ckBad?'bad':''}">${x.started?x.ck+'/'+x.ckN:'—'}</td><td><span class="chip" style="background:${v[1]};color:${v[2]}"><i class="dot" style="background:${v[3]}"></i>${v[0]}${x.issues.length?' · '+x.issues[0]:''}</span></td></tr>`;}).join('')}
+  </tbody></table></div></div>
+  <div class="row2"><div class="card grow"><div style="display:flex;flex-wrap:wrap;justify-content:space-between;gap:8px;margin-bottom:10px"><h3 style="font-size:16px">최근 7일 현장별 이행 현황</h3><div class="legend">${Object.values(heatC).map(c=>`<span><i style="width:18px;height:18px;border-radius:4px;background:${c[0]};color:${c[1]};display:inline-flex;align-items:center;justify-content:center;font-style:normal;font-weight:700;font-size:11px">${c[2]}</i>${c[3]}</span>`).join('')}</div></div>
+  <div style="overflow-x:auto"><div class="heat" style="font-size:12px;color:var(--mut)"><span></span>${days.map(d=>`<span style="text-align:center">${d}</span>`).join('')}</div>
+  ${sites.filter(x=>S.filter==='all'||issue(x)).map(x=>{const today=x.v==='ok'?'o':x.v==='warn'?'w':x.v==='crit'?'x':'n';return `<div class="heat"><span style="font-size:13px;display:flex;align-items:center;white-space:nowrap;overflow:hidden">${x.name}</span>${(x.hist+today).split('').map((k,i)=>{const c=heatC[k];return `<div class="c" title="${x.name} · ${days[i]} · ${i===6&&x.v==='wait'?'오늘 예정':i===6&&x.v==='prog'?'진행 중':c[3]}" style="background:${c[0]};color:${c[1]}">${c[2]}</div>`;}).join('')}</div>`;}).join('')}</div></div>
+  <div class="card side" style="font-size:13px;line-height:1.6"><h3 style="font-size:16px;margin-bottom:8px">자동 판정 기준 (안)</h3>
+  <div><b style="color:var(--crit)">이상</b> · 예정 시작 후 30분까지 도착 체크인 없음</div><div><b style="color:var(--crit)">이상</b> · 고객 요청 24시간 내 미답변</div><div><b style="color:var(--warn)">주의</b> · 예정 시작보다 15분 이상 늦은 체크인</div><div><b style="color:var(--warn)">주의</b> · 사진 기준 미달 (작업 전 1장, 작업 후 2장)</div><div><b style="color:var(--warn)">주의</b> · 체크리스트 미완료 상태로 보고 전송</div><div><b style="color:var(--teal-d)">정상</b> · 위 항목에 해당 없음</div>
+  <div style="color:var(--mut);margin-top:8px">기준 시간과 사진 수는 고객사·서비스별로 설정할 수 있습니다.</div></div></div></div>`;
+}
+
+/* ---------- 고객사 포털 ---------- */
+function client(){
+  const tp=S.photos.before.map((u,i)=>[u,'작업 전 '+(i+1)]).concat(S.photos.after.map((u,i)=>[u,'작업 후 '+(i+1)]));
+  const all=S.checks.map(c=>c[0]);
+  const pastPh=[[sample('before',1),'작업 전 1'],[sample('after',1),'작업 후 1'],[sample('after',2),'작업 후 2']];
+  const reps=[{date:'12/16 (수)',time:S.inTime+'–'+S.endTime,ph:tp,ck:S.checks.filter(c=>c[1]).map(c=>c[0]),memo:S.memo||'특이사항 없음'},{date:'12/15 (화)',time:'08:52–09:58',ph:pastPh,ck:all.slice(0,4),memo:'탕비실 싱크대 배수구 막힘 확인, 관리실에 전달 필요'},{date:'12/14 (월)',time:'08:50–09:55',ph:pastPh,ck:all.slice(0,4),memo:'특이사항 없음'}];
+  const st=S.submitted?'완료':S.checkedIn?'작업 중':'예정';
+  const pending=S.day===0&&!S.submitted,r=reps[S.day];
+  return `<div class="card" style="padding:20px;display:flex;flex-direction:column;gap:16px"><div><div style="font-size:13px;color:var(--mut)">고객사 포털 · 고객사 A 담당자로 로그인</div><h2 style="font-size:22px;margin-top:2px">고객사 A · 본사 사무실 작업 보고서</h2></div>
+  <div class="row2"><nav class="days" style="flex:1 1 180px;min-width:0;background:#F7F9FA;border-radius:12px;padding:8px" aria-label="보고서 날짜">${reps.map((x,i)=>`<button class="${S.day===i?'on':''}" data-a="day" data-i="${i}">${x.date} · ${i===0?st:'완료'}</button>`).join('')}</nav>
+  <div style="flex:999 1 440px;min-width:0;display:flex;flex-direction:column;gap:14px">
+  ${pending?`<div style="padding:28px;text-align:center;color:var(--sub);background:#F7F9FA;border-radius:12px;line-height:1.6">${S.checkedIn?'담당 김OO 님이 '+S.inTime+'에 도착해 작업 중입니다. 완료 보고가 전송되면 이곳에 바로 게시됩니다.':'오늘 작업 예정 시각은 08:50입니다. 직원이 도착 체크인하면 진행 상황이 표시됩니다.'}</div>`:`
+  <div style="display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap"><div><div style="font-weight:700;font-size:17px">${r.date} 정기 청소 완료</div><div style="font-size:13px;color:var(--mut)">담당 김OO · ${r.time}</div></div><span class="chip" style="background:var(--teal-l);color:var(--teal-d);align-self:flex-start">완료</span></div>
+  <div class="photos">${r.ph.map(p=>`<div style="background-image:url(${p[0]})"><span>${p[1]}</span></div>`).join('')}</div>
+  <div><h3 style="font-size:15px;margin-bottom:6px">체크리스트 결과</h3><div style="display:flex;flex-wrap:wrap;gap:6px">${r.ck.map(c=>`<span style="padding:5px 10px;border-radius:8px;background:var(--bg);font-size:13px">✓ ${esc(c)}</span>`).join('')}</div></div>
+  <div style="background:#F7F9FA;border-radius:10px;padding:12px;line-height:1.6"><b>작업자 메모</b> · ${esc(r.memo)}</div>`}
+  <div style="border-top:1px solid var(--line);padding-top:14px"><h3 style="font-size:15px;margin-bottom:10px">요청 · 문의</h3>
+  ${S.msgs.map(m=>`<div class="msg ${m.who==='이안클린'?'hq':''}"><b>${esc(m.who)}</b> <span style="color:var(--mut);font-size:12px">${esc(m.time)} ${m.who==='이안클린'?'':(m.answered?'· 답변 완료':'· 본사 확인 대기')}</span><br>${esc(m.text)}</div>`).join('')}
+  <div class="req"><label for="req" class="sr">요청 내용</label><input id="req" data-in="draft" placeholder="예: 다음 주부터 화장실 소독을 하루 2회로 부탁드립니다"><button class="btn" style="width:auto;padding:0 18px;min-height:44px" data-a="send">요청 보내기</button></div></div>
+  </div></div></div>`;
+}
+
+/* ---------- 전체 화면 ---------- */
+function render(){
+  const pend=S.msgs.filter(m=>m.who==='고객사 A 담당자'&&!m.answered).length;
+  const views=[['split','연동 보기'],['staff','현장직원 앱'],['hq','본사 대시보드'],['client','고객사 포털']];
+  const steps=[['현장직원 앱','작업 시작 → 체크인, 체크리스트, 사진 → 완료 보고 전송',S.submitted],['본사 대시보드','고객사 A가 대기 → 진행 중 → 정상으로 바뀌는 것 확인',S.submitted],['고객사 포털','오늘 보고서 확인 후 요청 보내기',S.msgs.length>2],['본사 → 직원','요청을 직원에게 전달, 앱 홈 알림 확인',S.notices.length>1]];
+  let main='';
+  if(S.view==='split'){
+    main=`<ol class="steps">${steps.map((s,i)=>`<li><span class="n ${s[2]?'ok':''}">${s[2]?'✓':i+1}</span><div><b>${s[0]}</b><br><span style="color:var(--sub)">${s[1]}</span></div></li>`).join('')}</ol>
+    <div class="split" style="margin-top:16px"><div class="left"><div class="cap">현장직원 앱 (김OO 님 휴대폰)</div>${staff()}<div class="card log"><h3 style="font-size:15px;margin-bottom:8px">연동 기록</h3>${S.log.length?S.log.slice().reverse().slice(0,8).map(l=>`<div><span>${l.time}</span><span><b>${esc(l.who)}</b> · ${esc(l.text)}</span></div>`).join(''):'<div style="color:var(--mut)">아직 기록이 없습니다. 휴대폰 화면에서 \'작업 시작\'을 눌러 보세요.</div>'}</div></div>
+    <div class="right"><div class="seg" style="align-self:flex-start"><button class="${S.panel==='hq'?'on':''}" data-a="panel" data-v="hq">본사 대시보드${pend?`<span class="badge">${pend}</span>`:''}</button><button class="${S.panel==='client'?'on':''}" data-a="panel" data-v="client">고객사 포털</button></div>${S.panel==='hq'?hq():client()}</div></div>`;
+  }else if(S.view==='staff')main=staff(true);
+  else if(S.view==='hq')main=hq();
+  else main=client();
+  document.getElementById('app').innerHTML=`<header class="top"><div class="top-in"><div class="brand">${ICON.logo}<div><h1>이안클린 운영시스템 시안</h1><small>현장직원 · 본사 · 고객사가 하나의 데이터를 함께 씁니다 · 샘플 데이터</small></div></div>
+  <div style="display:flex;gap:8px;flex-wrap:wrap"><div class="seg">${views.map(v=>`<button class="${S.view===v[0]?'on':''}" data-a="view" data-v="${v[0]}">${v[1]}${v[0]==='hq'&&pend?`<span class="badge">${pend}</span>`:''}</button>`).join('')}</div><button class="ghost" data-a="reset">시연 처음부터</button></div></div></header><main class="wrap">${main}</main>`;
+}
+
+/* ---------- 동작 ---------- */
+const A={
+  view:e=>set({view:e.dataset.v}),panel:e=>set({panel:e.dataset.v}),filter:e=>set({filter:e.dataset.v}),day:e=>set({day:+e.dataset.i}),
+  reset:()=>{if(confirm('시연 데이터를 처음 상태로 되돌릴까요?')){const v=S.view;S=fresh();S.view=v;save();render();}},
+  openJob:()=>set({staffScreen:'job'}),staffHome:()=>set({staffScreen:'home'}),
+  checkIn:()=>{S.clock=8.85;set({checkedIn:true,inTime:'08:51',log:log('현장직원 김OO','고객사 A 도착 체크인 (위치 확인)')});},
+  toggle:e=>{const i=+e.dataset.i;set({checks:S.checks.map((c,k)=>k===i?[c[0],!c[1]]:c)});},
+  samplePhotos:()=>{const b=S.photos.before.length?S.photos.before:[sample('before',1)];const a=S.photos.after.concat([sample('after',S.photos.after.length+1),sample('after',S.photos.after.length+2)]);set({photos:{before:b,after:a},log:log('현장직원 김OO','작업 전/후 사진 업로드')});},
+  submit:()=>{const n=S.photos.before.length+S.photos.after.length,d=S.checks.filter(c=>c[1]).length;S.clock=10;set({submitted:true,endTime:'09:57',staffScreen:'done',log:log('현장직원 김OO','고객사 A 완료 보고 전송 (사진 '+n+'장, 체크리스트 '+d+'/'+S.checks.length+')')});},
+  ack:e=>{const id=e.dataset.id,acked=Object.assign({},S.acked,{[id]:true});set({acked,log:log('본사','확인 필요 항목 처리 ('+id.toUpperCase()+')')});},
+  forward:e=>{const m=S.msgs.find(x=>x.id===e.dataset.id);set({msgs:S.msgs.map(x=>x.id===m.id?Object.assign({},x,{answered:true}):x).concat([{id:m.id+'r',who:'이안클린',time:hm(S.clock),text:'요청 확인했습니다. 담당 김OO 님께 전달했습니다.'}]),notices:S.notices.concat([{from:'본사 전달 · 고객사 A 요청',text:m.text}]),log:log('본사','고객사 A 요청을 현장직원에게 전달하고 고객에게 답변')});},
+  reqAck:e=>set({msgs:S.msgs.map(x=>x.id===e.dataset.id?Object.assign({},x,{answered:true}):x),log:log('본사','고객사 A 요청 확인 처리')}),
+  send:()=>{const inp=document.getElementById('req'),t=(inp&&inp.value||'').trim();if(!t)return;set({msgs:S.msgs.concat([{id:'m'+(S.msgs.length+1),who:'고객사 A 담당자',time:hm(S.clock),text:t,answered:false}]),log:log('고객사 A','요청 등록: '+t)});}
+};
+document.addEventListener('click',ev=>{const b=ev.target.closest('[data-a]');if(b&&A[b.dataset.a])A[b.dataset.a](b);});
+document.addEventListener('input',ev=>{const k=ev.target.dataset&&ev.target.dataset.in;if(k==='memo'){S.memo=ev.target.value;save();}});
+document.addEventListener('keydown',ev=>{if(ev.key==='Enter'&&ev.target.id==='req')A.send();});
+document.addEventListener('change',async ev=>{const k=ev.target.dataset&&ev.target.dataset.photo;if(!k)return;const urls=(await Promise.all([...ev.target.files].map(shrink))).filter(Boolean);if(!urls.length)return;const p={before:S.photos.before.slice(),after:S.photos.after.slice()};p[k]=p[k].concat(urls);set({photos:p,log:log('현장직원 김OO',(k==='before'?'작업 전':'작업 후')+' 사진 '+urls.length+'장 업로드')});});
+const q=new URLSearchParams(location.search);if(q.get('view'))S.view=q.get('view');
+render();
+})();
+</script>
+</body>
+</html>
