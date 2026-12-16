@@ -50,7 +50,10 @@ def _marker_mask(calib, shape, pad_px=12):
     return m.astype(bool)
 
 
-def analyze(video: str, setup: dict, capture_fps: float | None = None, min_fps: float = 100.0):
+def analyze(video: str, setup: dict, capture_fps: float | None = None, min_fps: float = 100.0,
+            calib_video: str | None = None):
+    """calib_video: a clip from the same fixed setup with all markers visible (e.g. an empty-mat clip).
+    Use it when the golfer may cover a marker during the putt clips."""
     ts, fps_nom, W, H = probe(video)
     t, timing = check_timing(ts, fps_nom, capture_fps=capture_fps, min_fps=min_fps)
     result = {"version": __version__, "video": {"width": W, "height": H, "frames": len(ts)},
@@ -61,8 +64,10 @@ def analyze(video: str, setup: dict, capture_fps: float | None = None, min_fps: 
 
     n_still = max(int(STILL_S / max(np.median(np.diff(t)), 1e-6)), 10)
     still = [f for _, f in _frames(video, 0, n_still, 2)]
-    calib = calibrate(still, setup, (W, H))
+    cal_frames = [f for _, f in _frames(calib_video, 0, 60, 3)] if calib_video else still
+    calib = calibrate(cal_frames, setup, (W, H))
     result["calibration"] = calib.to_dict()
+    result["calibration"]["source"] = "calib_video" if calib_video else "putt_video"
 
     bg_white = np.median(np.stack([whiteness(f) for f in still]), axis=0).astype(np.uint8)
     mat_level = float(np.median(bg_white))
@@ -143,15 +148,16 @@ def main(argv=None):
     ap.add_argument("--overlay")
     ap.add_argument("--capture-fps", type=float, help="real capture rate when the file is a slowed-down export")
     ap.add_argument("--track-csv", help="write per-frame track (t, u, v, x, y, good)")
+    ap.add_argument("--calib-video", help="clip of the same setup with all 4 markers visible; used for calibration")
     a = ap.parse_args(argv)
     setup = json.load(open(a.setup))
-    res, track = analyze(a.video, setup, capture_fps=a.capture_fps)
+    res, track = analyze(a.video, setup, capture_fps=a.capture_fps, calib_video=a.calib_video)
     if track is not None and a.track_csv:
         np.savetxt(a.track_csv, np.c_[track["t"], track["u"], track["v"], track["xy"], track["good"]],
                    delimiter=",", header="t,u,v,x_mm,y_mm,good", comments="", fmt="%.6f")
     if track is not None and a.overlay:
         from .calib import calibrate as _c  # noqa: F401  (calibration already done; reuse stored hole)
-        still = [f for _, f in _frames(a.video, 0, 40, 2)]
+        still = [f for _, f in _frames(a.calib_video or a.video, 0, 40, 2)]
         cal = calibrate(still, setup, (res["video"]["width"], res["video"]["height"]))
         hole_px = cal.mat_to_px(np.array(setup["hole_mm"], float))[0]
         write_overlay(a.video, track, hole_px, a.overlay)
