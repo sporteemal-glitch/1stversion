@@ -1,0 +1,1 @@
+{ "name": "ianclean-dev", "private": true, "type": "module", "dependencies": { "pg": "^8" } }
