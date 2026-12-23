@@ -12,7 +12,7 @@ cap=cv2.VideoCapture(fn); N=int(cap.get(cv2.CAP_PROP_FRAME_COUNT))
 def frame(k):
     cap.set(cv2.CAP_PROP_POS_FRAMES,k); ok,f=cap.read(); return f
 # calibration from first 0.8 s
-fr=[frame(k) for k in range(0,190,6)]
+fr=[frame(k) for k in range(0,N,15)]
 found,_=detect_markers(fr)
 spec={m['id']:m['center_mm'] for m in S['markers']}
 # use marker corners: assume each marker roughly square-on in plane; use centres for H, full PnP with corners via per-marker local frames
@@ -34,7 +34,7 @@ def white(f):
     med=np.median(v[::8,::8]); return (v/med)*(1-s/255.0)
 def find_blob(f,center,rad):
     x0,y0=int(max(center[0]-rad,0)),int(max(center[1]-rad,0)); x1,y1=int(min(center[0]+rad,1920)),int(min(center[1]+rad,1080))
-    w=white(f[y0:y1,x0:x1]); m=(w>1.9).astype(np.uint8)
+    w=white(f[y0:y1,x0:x1]); thr=max(1.25,1.6*float(np.median(w))); m=(w>thr).astype(np.uint8)
     n,lab,st,cen=cv2.connectedComponentsWithStats(m)
     best=None
     for i in range(1,n):
@@ -56,7 +56,7 @@ def find_blob(f,center,rad):
 # 1) rest ball: search near marker midpoint, step through time until a resting ball is present
 mid=plane_to_px(mat.mean(0)); 
 dets=[]
-for k in range(0,N,12):
+for k in range(0,N,4):
     b=find_blob(frame(k),plane_to_px([mat[:,0].min()+100,0]),300)
     dets.append((k,None if b is None else b[0]))
 runs=[];cur=None
@@ -66,7 +66,7 @@ for k,c in dets:
         if cur is not None: runs.append(cur)
         cur=[k,c,k] if c is not None else None
 if cur is not None: runs.append(cur)
-runs=[r for r in runs if r[2]-r[0]>=0.4*FPS]
+runs=[r for r in runs if r[2]-r[0]>=0.08*FPS]
 r=max(runs,key=lambda r:r[2]-r[0]); rest=(r[0],r[1],r[2])
 print("rest run frames",r[0],r[2])
 print("rest ball px",None if rest is None else rest[1].round(1))
