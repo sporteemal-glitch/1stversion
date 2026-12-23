@@ -34,7 +34,7 @@ def white(f):
     med=np.median(v[::8,::8]); return (v/med)*(1-s/255.0)
 def find_blob(f,center,rad):
     x0,y0=int(max(center[0]-rad,0)),int(max(center[1]-rad,0)); x1,y1=int(min(center[0]+rad,1920)),int(min(center[1]+rad,1080))
-    w=white(f[y0:y1,x0:x1]); thr=max(1.25,1.6*float(np.median(w))); m=(w>thr).astype(np.uint8)
+    w=white(f[y0:y1,x0:x1]); thr=max(1.08,1.35*float(np.median(w))); m=(w>thr).astype(np.uint8)
     n,lab,st,cen=cv2.connectedComponentsWithStats(m)
     best=None
     for i in range(1,n):
@@ -67,7 +67,14 @@ for k,c in dets:
         cur=[k,c,k] if c is not None else None
 if cur is not None: runs.append(cur)
 runs=[r for r in runs if r[2]-r[0]>=0.08*FPS]
-r=max(runs,key=lambda r:r[2]-r[0]); rest=(r[0],r[1],r[2])
+if runs:
+    r=max(runs,key=lambda r:r[2]-r[0]); rest=(r[0],r[1],r[2])
+else:
+    # ball never isolated at rest (putter touching): start from the first clear detection that keeps moving away
+    hits=[(k,c) for k,c in dets if c is not None]
+    for a,(k,c) in enumerate(hits[:-2]):
+        if np.linalg.norm(hits[a+2][1]-c)>6 and hits[a+2][0]-k<=12:
+            r=[max(k-1,0),c,max(k-1,0)]; rest=(r[0],c,r[2]); print("no rest stretch; starting at first moving detection",k); break
 print("rest run frames",r[0],r[2])
 print("rest ball px",None if rest is None else rest[1].round(1))
 # 2) find departure: last frame where ball at rest position, scanning forward in 24-frame hops then fine
@@ -97,7 +104,19 @@ for j in range(0,400):
     c=b[0]
     if track and track[-1][1] is not None: vel=c-track[-1][1]
     pos=c; track.append((k0+j,c))
-pts=[(k,px_to_plane(c)) for k,c in track if c is not None]
+good=[(k,c) for k,c in track if c is not None]
+if 'no_rest' in globals() or True:
+    # extend backwards frame by frame from the first tracked points
+    (ka,ca),(kb,cb)=good[0],good[min(3,len(good)-1)]
+    v=(cb-ca)/max(kb-ka,1); pos=ca.copy(); back=[]
+    for k in range(ka-1,max(ka-120,0),-1):
+        b=find_blob(frame(k),pos-v,25+np.linalg.norm(v))
+        if b is None or np.linalg.norm(b[0]-(pos-v))>8+np.linalg.norm(v): break
+        if back: v=back[-1][1]-b[0] if False else (pos-b[0])
+        pos=b[0]; back.append((k,pos))
+    if back: print("extended backwards",len(back),"frames")
+    good=back[::-1]+good
+pts=[(k,px_to_plane(c)) for k,c in good]
 t=np.array([k for k,_ in pts])/FPS; xy=np.array([p for _,p in pts])
 x0=xy[0]
 print("tracked frames",len(pts),"last x-dist from rest %.0f mm"%np.linalg.norm(xy[-1]-x0))
