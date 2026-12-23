@@ -14,6 +14,8 @@ android {
         targetSdk = 35
         versionCode = 1
         versionName = "0.1.0"
+        // Galaxy phones are arm64; dropping other ABIs keeps OpenCV small
+        ndk { abiFilters += listOf("arm64-v8a") }
     }
 
     buildTypes {

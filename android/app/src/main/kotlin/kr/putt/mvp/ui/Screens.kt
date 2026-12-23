@@ -11,6 +11,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
@@ -77,7 +78,7 @@ private val Ground = Color(0xFFF4F6F3)
 private val Accent = Color(0xFF1F7A4D)
 
 @Composable
-private fun Page(title: String, onBack: (() -> Unit)? = null, content: @Composable () -> Unit) {
+private fun Page(title: String, onBack: (() -> Unit)? = null, content: @Composable ColumnScope.() -> Unit) {
     Column(Modifier.fillMaxSize().background(Ground).padding(20.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             if (onBack != null) {
