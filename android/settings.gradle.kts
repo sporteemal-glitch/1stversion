@@ -1,0 +1,18 @@
+// Android app. Analysis sources are shared with the standalone JVM build in analysis/.
+pluginManagement {
+    repositories {
+        google()
+        maven("https://maven-central.storage-download.googleapis.com/maven2/")
+        gradlePluginPortal()
+    }
+}
+dependencyResolutionManagement {
+    repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
+    repositories {
+        google()
+        maven("https://maven-central.storage-download.googleapis.com/maven2/")
+        mavenCentral()
+    }
+}
+rootProject.name = "PuttMvp"
+include(":app")

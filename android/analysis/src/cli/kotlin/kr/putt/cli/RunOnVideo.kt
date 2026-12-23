@@ -1,0 +1,66 @@
+package kr.putt.cli
+
+import kr.putt.analysis.AnalysisConfig
+import kr.putt.analysis.Analyzer
+import kr.putt.analysis.Frame
+import kr.putt.analysis.FrameSource
+import kr.putt.analysis.TapeDistances
+import org.opencv.core.CvType
+import org.opencv.core.Mat
+import java.io.DataInputStream
+import java.io.File
+
+/** Desktop frame source: ffmpeg decodes to raw BGR on a pipe. */
+class FfmpegFrameSource(path: String) : FrameSource {
+    override val width: Int
+    override val height: Int
+    override val captureFps: Double
+    private val proc: Process
+    private val inp: DataInputStream
+    private val buf: ByteArray
+    private val mat: Mat
+    private var idx = 0
+
+    init {
+        val probe = ProcessBuilder("ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries",
+            "stream=width,height,r_frame_rate:format_tags=com.android.capture.fps", "-of", "default=nw=1", path)
+            .redirectErrorStream(true).start().inputStream.bufferedReader().readLines()
+        fun tag(k: String) = probe.firstOrNull { it.startsWith("$k=") || it.startsWith("TAG:$k=") }?.substringAfter("=")
+        width = tag("width")!!.toInt(); height = tag("height")!!.toInt()
+        val cap = tag("com.android.capture.fps")?.toDoubleOrNull()
+        val rf = tag("r_frame_rate")!!.split("/").let { it[0].toDouble() / it[1].toDouble() }
+        captureFps = cap ?: rf
+        proc = ProcessBuilder("ffmpeg", "-v", "error", "-i", path, "-f", "rawvideo", "-pix_fmt", "bgr24", "-")
+            .redirectError(ProcessBuilder.Redirect.DISCARD).start()
+        inp = DataInputStream(proc.inputStream.buffered(1 shl 22))
+        buf = ByteArray(width * height * 3)
+        mat = Mat(height, width, CvType.CV_8UC3)
+    }
+
+    override fun next(decodePixels: Boolean): Frame? {
+        try { inp.readFully(buf) } catch (e: java.io.EOFException) { return null }
+        mat.put(0, 0, buf)
+        val f = Frame(idx, idx / captureFps, mat); idx++; return f
+    }
+
+    override fun close() { proc.destroy() }
+}
+
+fun main(args: Array<String>) {
+    nu.pattern.OpenCV.loadLocally()
+    val video = args[0]
+    val tape = args.drop(1).map { it.toDouble() }
+    val cfg = AnalysisConfig(tape = if (tape.size == 5) TapeDistances(tape[0], tape[1], tape[2], tape[3], tape[4]) else TapeDistances())
+    val t0 = System.currentTimeMillis()
+    val res = Analyzer(cfg).analyze({ FfmpegFrameSource(video) })
+    println("file=${File(video).name} markers=${res.markersFound} camH=${"%.0f".format(res.cameraHeightMm)} time=${System.currentTimeMillis() - t0}ms msg=${res.message}")
+    for ((i, p) in res.putts.withIndex()) {
+        println("putt $i: impact=%.3fs dir=%.2f° speed=%.3f m/s decel=%.2f skid=%s mm vSkid=%s aSkid=%s aRoll=%s tracked=%.0f stopped=%s total=%s rms=%.2f ballPx=%.1f".format(
+            p.impactTimeSec, p.startDirectionDeg, p.launchSpeedMps, p.launchDecelMps2,
+            p.skidDistanceMm?.let { "%.0f".format(it) }, p.speedAtSkidEndMps?.let { "%.2f".format(it) },
+            p.skidDecelMps2?.let { "%.2f".format(it) }, p.rollDecelMps2?.let { "%.2f".format(it) },
+            p.trackedDistanceMm, p.stoppedInView, p.totalDistanceMm?.let { "%.0f".format(it) }, p.fitRmsMm, p.ballPx))
+        if (System.getenv("TRACK_DUMP") != null) p.track.filterIndexed { j, _ -> j % 10 == 0 }.forEach {
+            println("  t=%.3f d=%.0f x=%.0f y=%.0f px=(%.0f,%.0f)".format(it.tSec, it.dMm, it.xMm, it.yMm, it.u, it.v)) }
+    }
+}

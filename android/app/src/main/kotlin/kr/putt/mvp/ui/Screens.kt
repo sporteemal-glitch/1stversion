@@ -1,0 +1,386 @@
+package kr.putt.mvp.ui
+
+import android.graphics.SurfaceTexture
+import android.net.Uri
+import android.view.TextureView
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.viewinterop.AndroidView
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
+import kr.putt.analysis.Analyzer
+import kr.putt.analysis.PuttResult
+import kr.putt.mvp.HighSpeedModes
+import kr.putt.mvp.HighSpeedRecorder
+import kr.putt.mvp.MediaCodecFrameSource
+import kr.putt.mvp.Session
+import kr.putt.mvp.Settings
+import kr.putt.mvp.Store
+import java.io.File
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+private val Ink = Color(0xFF14201A)
+private val Muted = Color(0xFF5E6B63)
+private val Ground = Color(0xFFF4F6F3)
+private val Accent = Color(0xFF1F7A4D)
+
+@Composable
+private fun Page(title: String, onBack: (() -> Unit)? = null, content: @Composable () -> Unit) {
+    Column(Modifier.fillMaxSize().background(Ground).padding(20.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            if (onBack != null) {
+                Text("‹ 뒤로", color = Accent, fontSize = 18.sp, modifier = Modifier.clickable { onBack() }.padding(end = 16.dp))
+            }
+            Text(title, fontSize = 24.sp, fontWeight = FontWeight.Bold, color = Ink)
+        }
+        Spacer(Modifier.height(16.dp))
+        content()
+    }
+}
+
+// ---------------------------------------------------------------- home
+
+@Composable
+fun HomeScreen(onCamera: () -> Unit, onImport: (Uri) -> Unit, onHistory: () -> Unit, onSettings: () -> Unit) {
+    val pick = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { it?.let(onImport) }
+    val ctx = LocalContext.current
+    val mode = remember { runCatching { HighSpeedModes.best(ctx) }.getOrNull() }
+    Page("퍼팅 분석") {
+        Text(
+            if (mode != null) "이 폰의 고속 촬영: ${mode.size.width}×${mode.size.height} ${mode.fps}fps"
+            else "이 폰은 앱 내 고속 촬영을 지원하지 않습니다. 카메라 앱 슬로우 모션 영상을 불러오세요.",
+            color = Muted, fontSize = 15.sp,
+        )
+        Spacer(Modifier.height(20.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Button(onClick = onCamera, enabled = mode != null, modifier = Modifier.height(64.dp).weight(1f)) {
+                Text("촬영하고 바로 분석", fontSize = 18.sp)
+            }
+            OutlinedButton(onClick = { pick.launch("video/*") }, modifier = Modifier.height(64.dp).weight(1f)) {
+                Text("슬로우 모션 영상 불러오기", fontSize = 16.sp)
+            }
+        }
+        Spacer(Modifier.height(12.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            OutlinedButton(onClick = onHistory, modifier = Modifier.weight(1f)) { Text("기록") }
+            OutlinedButton(onClick = onSettings, modifier = Modifier.weight(1f)) { Text("설정 (마커·줄자 거리)") }
+        }
+        Spacer(Modifier.height(20.dp))
+        Text(
+            "준비: 마커 4장(0~3번)을 볼 진행 방향 양옆에 놓고, 폰을 볼 뒤 1 m · 높이 약 1 m 삼각대에 가로로 고정합니다. " +
+                "화면에 마커 4장과 볼이 모두 보여야 합니다.",
+            color = Muted, fontSize = 14.sp,
+        )
+    }
+}
+
+// ---------------------------------------------------------------- camera
+
+@Composable
+fun CameraScreen(onRecorded: (File) -> Unit, onBack: () -> Unit) {
+    val ctx = LocalContext.current
+    val mode = remember { HighSpeedModes.best(ctx) }
+    var error by remember { mutableStateOf<String?>(null) }
+    var recording by remember { mutableStateOf(false) }
+    var aeLock by remember { mutableStateOf(false) }
+    var seconds by remember { mutableIntStateOf(0) }
+    val recorder = remember {
+        mode?.let { m -> runCatching { HighSpeedRecorder(ctx, m, Store.videoDir(ctx)) { error = it } }.onFailure { error = it.message }.getOrNull() }
+    }
+    DisposableEffect(Unit) { onDispose { recorder?.close() } }
+    LaunchedEffect(recording) {
+        seconds = 0
+        while (recording) { delay(1000); seconds++ }
+    }
+    Box(Modifier.fillMaxSize().background(Color.Black)) {
+        if (recorder != null) {
+            AndroidView(
+                factory = { c ->
+                    TextureView(c).apply {
+                        surfaceTextureListener = object : TextureView.SurfaceTextureListener {
+                            override fun onSurfaceTextureAvailable(st: SurfaceTexture, w: Int, h: Int) {
+                                runCatching { recorder.open(st) }.onFailure { error = it.message }
+                            }
+                            override fun onSurfaceTextureSizeChanged(st: SurfaceTexture, w: Int, h: Int) {}
+                            override fun onSurfaceTextureDestroyed(st: SurfaceTexture) = true
+                            override fun onSurfaceTextureUpdated(st: SurfaceTexture) {}
+                        }
+                    }
+                },
+                modifier = Modifier.fillMaxSize().aspectRatio(mode!!.size.width.toFloat() / mode.size.height, matchHeightConstraintsFirst = true).align(Alignment.Center),
+            )
+        }
+        Column(Modifier.align(Alignment.TopStart).padding(16.dp)) {
+            Text("‹ 뒤로", color = Color.White, fontSize = 18.sp, modifier = Modifier.clickable(enabled = !recording) { onBack() })
+            Text(mode?.toString() ?: "고속 촬영 미지원", color = Color.White, fontSize = 13.sp)
+            if (recording) Text("● 녹화 중 ${seconds}초", color = Color(0xFFFF5252), fontSize = 18.sp, fontWeight = FontWeight.Bold)
+            error?.let { Text(it, color = Color(0xFFFFC107), fontSize = 14.sp) }
+        }
+        Column(Modifier.align(Alignment.CenterEnd).padding(20.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+            OutlinedButton(onClick = { aeLock = !aeLock; recorder?.setAeLock(aeLock) }) {
+                Text(if (aeLock) "노출 고정됨" else "노출 고정", color = Color.White)
+            }
+            Spacer(Modifier.height(20.dp))
+            Box(
+                Modifier.size(84.dp).background(if (recording) Color(0xFFFF5252) else Color.White, CircleShape)
+                    .clickable(enabled = recorder != null) {
+                        if (!recording) {
+                            runCatching { recorder!!.start(); recording = true }.onFailure { error = "녹화 시작 실패: ${it.message}" }
+                        } else {
+                            recording = false
+                            val f = recorder!!.stop()
+                            if (f != null) onRecorded(f) else error = "녹화 파일 저장 실패"
+                        }
+                    },
+                contentAlignment = Alignment.Center,
+            ) { Text(if (recording) "정지" else "녹화", color = if (recording) Color.White else Ink, fontWeight = FontWeight.Bold) }
+            Spacer(Modifier.height(12.dp))
+            Text("퍼트 1회마다\n녹화→정지", color = Color.White, fontSize = 12.sp)
+        }
+    }
+}
+
+// ---------------------------------------------------------------- analyzing
+
+@Composable
+fun AnalyzingScreen(uri: Uri, label: String, onDone: (String) -> Unit, onBack: () -> Unit) {
+    val ctx = LocalContext.current
+    var pass by remember { mutableIntStateOf(1) }
+    var frame by remember { mutableIntStateOf(0) }
+    var total by remember { mutableIntStateOf(1) }
+    var error by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(uri) {
+        val res = withContext(Dispatchers.Default) {
+            runCatching {
+                total = MediaCodecFrameSource(ctx, uri).use { s -> var n = 0; while (s.next(false) != null) n++; n }.coerceAtLeast(1)
+                Analyzer(Settings.load(ctx)).analyze({ MediaCodecFrameSource(ctx, uri) }) { p, f -> pass = p; frame = f }
+            }
+        }
+        res.onSuccess { r ->
+            if (r.putts.isEmpty()) error = r.message ?: "퍼트를 찾지 못했습니다"
+            else onDone(Store.save(ctx, uri.toString(), r).id)
+        }.onFailure { error = it.message ?: it.toString() }
+    }
+    Page("분석 중", onBack = onBack) {
+        Text(label, color = Muted)
+        Spacer(Modifier.height(16.dp))
+        if (error == null) {
+            Text(if (pass == 1) "1/2 마커 인식" else "2/2 볼 추적", fontSize = 18.sp, color = Ink)
+            Spacer(Modifier.height(8.dp))
+            LinearProgressIndicator(progress = { frame.toFloat() / total }, modifier = Modifier.fillMaxWidth())
+            Text("$frame / $total 프레임", color = Muted, fontSize = 13.sp)
+        } else {
+            Text(error!!, color = Color(0xFFC62828), fontSize = 18.sp)
+            Spacer(Modifier.height(12.dp))
+            Button(onClick = onBack) { Text("처음으로") }
+        }
+    }
+}
+
+// ---------------------------------------------------------------- result
+
+private fun f1(v: Double?) = v?.let { "%.1f".format(it) } ?: "-"
+private fun f2(v: Double?) = v?.let { "%.2f".format(it) } ?: "-"
+
+@Composable
+private fun Metric(label: String, value: String, unit: String, modifier: Modifier = Modifier) {
+    Card(modifier) {
+        Column(Modifier.padding(12.dp)) {
+            Text(label, color = Muted, fontSize = 13.sp)
+            Row(verticalAlignment = Alignment.Bottom) {
+                Text(value, color = Ink, fontSize = 28.sp, fontWeight = FontWeight.Bold)
+                Text(" $unit", color = Muted, fontSize = 14.sp, modifier = Modifier.padding(bottom = 4.dp))
+            }
+        }
+    }
+}
+
+@Composable
+fun ResultScreen(sessionId: String, onAgain: () -> Unit, onHome: () -> Unit) {
+    val ctx = LocalContext.current
+    val s = remember(sessionId) { Store.load(ctx, sessionId) }
+    var idx by remember { mutableIntStateOf(0) }
+    Page("퍼트 결과", onBack = onHome) {
+        if (s == null || s.putts.isEmpty()) { Text("결과 없음"); return@Page }
+        val p = s.putts[idx.coerceIn(0, s.putts.size - 1)]
+        if (s.putts.size > 1) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            s.putts.indices.forEach { i -> OutlinedButton(onClick = { idx = i }) { Text("${i + 1}번") } }
+        }
+        Row(Modifier.fillMaxWidth().weight(1f), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+            Column(Modifier.weight(1f).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Metric("출발 속도", f2(p.launchSpeedMps), "m/s", Modifier.weight(1f))
+                    Metric("출발 방향", (if (p.startDirectionDeg >= 0) "좌 " else "우 ") + "%.1f".format(kotlin.math.abs(p.startDirectionDeg)), "°", Modifier.weight(1f))
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Metric("스키드 거리", p.skidDistanceMm?.let { "%.0f".format(it / 10) } ?: "-", "cm", Modifier.weight(1f))
+                    Metric("스키드 종료 속도", f2(p.speedAtSkidEndMps), "m/s", Modifier.weight(1f))
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Metric(if (p.stoppedInView) "총 이동 거리" else "예상 총 거리", p.totalDistanceMm?.let { "%.2f".format(it / 1000) } ?: "-", "m", Modifier.weight(1f))
+                    val stimp = p.rollDecelMps2?.takeIf { it > 0.05 }?.let { 1.83 * 1.83 / (2 * it) * 3.281 }
+                    Metric("그린 스피드(추정)", f1(stimp), "ft", Modifier.weight(1f))
+                }
+                Text(
+                    "구름 감속 ${f2(p.rollDecelMps2)} m/s² · 화면 추적 ${"%.2f".format(p.trackedDistanceMm / 1000)} m · 볼 ${"%.0f".format(p.ballPx)} px · 맞춤 오차 ${"%.1f".format(p.fitRmsMm)} mm" +
+                        (s.scaleFromTape?.let { " · 줄자 보정 ×${"%.3f".format(it)}" } ?: " · 줄자 보정 없음"),
+                    color = Muted, fontSize = 12.sp,
+                )
+            }
+            Column(Modifier.weight(1f)) {
+                Text("볼 경로 (위에서 본 모습)", color = Muted, fontSize = 13.sp)
+                TrackView(p, Modifier.fillMaxWidth().weight(1f))
+                Text("속도 변화 (거리별)", color = Muted, fontSize = 13.sp)
+                SpeedView(p, Modifier.fillMaxWidth().height(110.dp))
+            }
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Button(onClick = onAgain) { Text("다시 촬영") }
+            OutlinedButton(onClick = onHome) { Text("홈") }
+        }
+    }
+}
+
+@Composable
+private fun TrackView(p: PuttResult, modifier: Modifier) {
+    Canvas(modifier.background(Color(0xFF2E7D4F), RoundedCornerShape(8.dp))) {
+        val pts = p.track
+        if (pts.size < 2) return@Canvas
+        val x0 = pts.first().xMm; val y0 = pts.first().yMm
+        val len = maxOf(pts.maxOf { it.xMm - x0 }, 500.0)
+        val sc = (size.width * 0.9f) / len.toFloat()
+        val mid = size.height / 2
+        fun o(x: Double, y: Double) = Offset(size.width * 0.05f + ((x - x0) * sc).toFloat(), mid - ((y - y0) * sc * 4).toFloat())
+        // target line
+        drawLine(Color.White.copy(alpha = 0.5f), Offset(0f, mid), Offset(size.width, mid), strokeWidth = 2f)
+        val path = Path()
+        pts.forEachIndexed { i, t -> val q = o(t.xMm, t.yMm); if (i == 0) path.moveTo(q.x, q.y) else path.lineTo(q.x, q.y) }
+        drawPath(path, Color.White, style = Stroke(width = 5f))
+        p.skidDistanceMm?.let { sd -> pts.firstOrNull { it.dMm >= sd }?.let { drawCircle(Color(0xFFFFB300), 10f, o(it.xMm, it.yMm)) } }
+        drawCircle(Color.White, 10f, o(pts.first().xMm, pts.first().yMm))
+    }
+}
+
+@Composable
+private fun SpeedView(p: PuttResult, modifier: Modifier) {
+    Canvas(modifier.background(Color.White, RoundedCornerShape(8.dp))) {
+        val pts = p.track
+        if (pts.size < 6) return@Canvas
+        val sp = (2 until pts.size - 2).map { i ->
+            val a = pts[i - 2]; val b = pts[i + 2]
+            a.dMm to ((b.dMm - a.dMm) / (b.tSec - a.tSec) / 1000)
+        }
+        val maxD = pts.last().dMm; val maxV = maxOf(p.launchSpeedMps * 1.2, 0.5)
+        val path = Path()
+        sp.forEachIndexed { i, (d, v) ->
+            val x = (d / maxD * size.width).toFloat(); val y = (size.height - v / maxV * size.height).toFloat()
+            if (i == 0) path.moveTo(x, y) else path.lineTo(x, y)
+        }
+        drawPath(path, Accent, style = Stroke(width = 3f))
+        p.skidDistanceMm?.let { val x = (it / maxD * size.width).toFloat(); drawLine(Color(0xFFFFB300), Offset(x, 0f), Offset(x, size.height), 2f) }
+    }
+}
+
+// ---------------------------------------------------------------- history
+
+@Composable
+fun HistoryScreen(onOpen: (String) -> Unit, onBack: () -> Unit) {
+    val ctx = LocalContext.current
+    val list = remember { Store.list(ctx) }
+    val fmt = remember { SimpleDateFormat("MM/dd HH:mm", Locale.KOREA) }
+    Page("기록", onBack = onBack) {
+        if (list.isEmpty()) Text("아직 기록이 없습니다", color = Muted)
+        LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            items(list) { s: Session ->
+                val p = s.putts.first()
+                Card(Modifier.fillMaxWidth().clickable { onOpen(s.id) }) {
+                    Row(Modifier.padding(14.dp), horizontalArrangement = Arrangement.spacedBy(20.dp)) {
+                        Text(fmt.format(Date(s.timeMs)), color = Muted, modifier = Modifier.width(100.dp))
+                        Text("속도 ${f2(p.launchSpeedMps)} m/s")
+                        Text("방향 ${"%.1f".format(p.startDirectionDeg)}°")
+                        Text("스키드 ${p.skidDistanceMm?.let { "%.0f".format(it / 10) } ?: "-"} cm")
+                        if (s.putts.size > 1) Text("외 ${s.putts.size - 1}개", color = Muted)
+                    }
+                }
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------- settings
+
+@Composable
+fun SettingsScreen(onBack: () -> Unit) {
+    val ctx = LocalContext.current
+    val values = remember { mutableStateMapOf<String, String>().apply { putAll(Settings.raw(ctx)) } }
+    val labels = listOf(
+        "marker" to "마커 검은 사각형 한 변 (mm, 기본 100)",
+        "d01" to "0번↔1번 중심 거리 (cm)", "d12" to "1번↔2번 (cm)", "d23" to "2번↔3번 (cm)",
+        "d30" to "3번↔0번 (cm)", "d02" to "0번↔2번 대각선 (cm)",
+    )
+    Page("설정", onBack = { Settings.save(ctx, values); onBack() }) {
+        Text("줄자로 잰 마커 중심 간 거리를 넣으면 거리·속도 배율을 보정합니다. 비워 두면 마커 크기만으로 계산합니다.", color = Muted, fontSize = 14.sp)
+        Spacer(Modifier.height(12.dp))
+        Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            labels.forEach { (k, l) ->
+                OutlinedTextField(
+                    value = values[k] ?: "", onValueChange = { values[k] = it }, label = { Text(l) }, singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), modifier = Modifier.fillMaxWidth(0.6f),
+                )
+            }
+            Button(onClick = { Settings.save(ctx, values); onBack() }) { Text("저장") }
+        }
+    }
+}
