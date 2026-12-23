@@ -12,8 +12,8 @@ android {
         applicationId = "kr.putt.mvp"
         minSdk = 28
         targetSdk = 35
-        versionCode = 3
-        versionName = "0.2.0"
+        versionCode = 4
+        versionName = "0.2.1"
         // Galaxy phones are arm64; dropping other ABIs keeps OpenCV small
         ndk { abiFilters += listOf("arm64-v8a") }
     }

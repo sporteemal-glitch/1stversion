@@ -90,6 +90,7 @@ fun main(args: Array<String>) {
             p.skidDistanceMm?.let { "%.0f".format(it) }, p.speedAtSkidEndMps?.let { "%.2f".format(it) },
             p.skidDecelMps2?.let { "%.2f".format(it) }, p.rollDecelMps2?.let { "%.2f".format(it) },
             p.trackedDistanceMm, p.stoppedInView, p.totalDistanceMm?.let { "%.0f".format(it) }, p.fitRmsMm, p.ballPx))
+        if (System.getenv("PROF_DUMP") != null) p.speedProfile.forEach { println("  d=%.0f v=%.3f".format(it[0], it[1])) }
         if (System.getenv("TRACK_DUMP") != null) p.track.filterIndexed { j, _ -> j % 10 == 0 }.forEach {
             println("  t=%.3f d=%.0f x=%.0f y=%.0f px=(%.0f,%.0f)".format(it.tSec, it.dMm, it.xMm, it.yMm, it.u, it.v)) }
     }

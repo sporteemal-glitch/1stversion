@@ -50,7 +50,10 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import android.content.res.Configuration
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
@@ -161,7 +164,11 @@ fun CameraScreen(onRecorded: (File) -> Unit, onBack: () -> Unit) {
                         }
                     }
                 },
-                modifier = Modifier.fillMaxSize().aspectRatio(mode!!.size.width.toFloat() / mode.size.height, matchHeightConstraintsFirst = true).align(Alignment.Center),
+                modifier = Modifier.fillMaxSize().aspectRatio(
+                    if (LocalConfiguration.current.orientation == Configuration.ORIENTATION_PORTRAIT) mode!!.size.height.toFloat() / mode.size.width
+                    else mode!!.size.width.toFloat() / mode.size.height,
+                    matchHeightConstraintsFirst = LocalConfiguration.current.orientation != Configuration.ORIENTATION_PORTRAIT,
+                ).align(Alignment.Center),
             )
         }
         Column(Modifier.align(Alignment.TopStart).padding(16.dp)) {
@@ -263,33 +270,26 @@ fun ResultScreen(sessionId: String, onAgain: () -> Unit, onHome: () -> Unit) {
         if (s.putts.size > 1) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             s.putts.indices.forEach { i -> OutlinedButton(onClick = { idx = i }) { Text("${i + 1}번") } }
         }
-        Row(Modifier.fillMaxWidth().weight(1f), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-            Column(Modifier.weight(1f).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Metric("출발 속도", f2(p.launchSpeedMps), "m/s", Modifier.weight(1f))
-                    Metric("출발 방향", (if (p.startDirectionDeg >= 0) "좌 " else "우 ") + "%.1f".format(kotlin.math.abs(p.startDirectionDeg)), "°", Modifier.weight(1f))
-                }
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Metric("스키드 거리", p.skidDistanceMm?.let { "%.0f".format(it / 10) } ?: "-", "cm", Modifier.weight(1f))
-                    Metric("스키드 종료 속도", f2(p.speedAtSkidEndMps), "m/s", Modifier.weight(1f))
-                }
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Metric(if (p.stoppedInView) "총 이동 거리" else "예상 총 거리", p.totalDistanceMm?.let { "%.2f".format(it / 1000) } ?: "-", "m", Modifier.weight(1f))
-                    val stimp = p.rollDecelMps2?.takeIf { it > 0.05 }?.let { 1.83 * 1.83 / (2 * it) * 3.281 }
-                    Metric("그린 스피드(추정)", f1(stimp), "ft", Modifier.weight(1f))
-                }
-                Text(
-                    "구름 감속 ${f2(p.rollDecelMps2)} m/s² · 화면 추적 ${"%.2f".format(p.trackedDistanceMm / 1000)} m · 볼 ${"%.0f".format(p.ballPx)} px · 맞춤 오차 ${"%.1f".format(p.fitRmsMm)} mm" +
-                        (s.scaleFromTape?.let { " · 줄자 보정 ×${"%.3f".format(it)}" } ?: " · 줄자 보정 없음") +
-                        (s.analysisSec?.let { " · 분석 ${"%.1f".format(it)}초" } ?: ""),
-                    color = Muted, fontSize = 12.sp,
-                )
+        val portrait = LocalConfiguration.current.orientation == Configuration.ORIENTATION_PORTRAIT
+        if (portrait) {
+            Column(Modifier.fillMaxWidth().weight(1f).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                MetricsBlock(p, s)
+                Text("볼 경로 (위에서 본 모습, 눈금 50 cm)", color = Muted, fontSize = 13.sp)
+                TrackView(p, Modifier.fillMaxWidth().height(170.dp))
+                Text("거리별 속도 (점: 측정, 선: 스키드·구름 모델)", color = Muted, fontSize = 13.sp)
+                SpeedView(p, Modifier.fillMaxWidth().height(180.dp))
             }
-            Column(Modifier.weight(1f)) {
-                Text("볼 경로 (위에서 본 모습)", color = Muted, fontSize = 13.sp)
-                TrackView(p, Modifier.fillMaxWidth().weight(1f))
-                Text("속도 변화 (거리별)", color = Muted, fontSize = 13.sp)
-                SpeedView(p, Modifier.fillMaxWidth().height(110.dp))
+        } else {
+            Row(Modifier.fillMaxWidth().weight(1f), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                Column(Modifier.weight(1f).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    MetricsBlock(p, s)
+                }
+                Column(Modifier.weight(1f)) {
+                    Text("볼 경로 (위에서 본 모습, 눈금 50 cm)", color = Muted, fontSize = 13.sp)
+                    TrackView(p, Modifier.fillMaxWidth().weight(1f))
+                    Text("거리별 속도 (점: 측정, 선: 스키드·구름 모델)", color = Muted, fontSize = 13.sp)
+                    SpeedView(p, Modifier.fillMaxWidth().weight(1f))
+                }
             }
         }
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -300,46 +300,90 @@ fun ResultScreen(sessionId: String, onAgain: () -> Unit, onHome: () -> Unit) {
 }
 
 @Composable
+private fun MetricsBlock(p: PuttResult, s: Session) {
+    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        Metric("출발 속도", f2(p.launchSpeedMps), "m/s", Modifier.weight(1f))
+        Metric("출발 방향", (if (p.startDirectionDeg >= 0) "좌 " else "우 ") + "%.1f".format(kotlin.math.abs(p.startDirectionDeg)), "°", Modifier.weight(1f))
+    }
+    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        Metric("스키드 거리", p.skidDistanceMm?.let { "%.0f".format(it / 10) } ?: "-", "cm", Modifier.weight(1f))
+        Metric("스키드 종료 속도", f2(p.speedAtSkidEndMps), "m/s", Modifier.weight(1f))
+    }
+    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        Metric(if (p.stoppedInView) "총 이동 거리" else "예상 총 거리", p.totalDistanceMm?.let { "%.2f".format(it / 1000) } ?: "-", "m", Modifier.weight(1f))
+        val stimp = p.rollDecelMps2?.takeIf { it > 0.05 }?.let { 1.83 * 1.83 / (2 * it) * 3.281 }
+        Metric("그린 스피드(추정)", f1(stimp), "ft", Modifier.weight(1f))
+    }
+    Text(
+        "구름 감속 ${f2(p.rollDecelMps2)} m/s² · 화면 추적 ${"%.2f".format(p.trackedDistanceMm / 1000)} m · 볼 ${"%.0f".format(p.ballPx)} px · 맞춤 오차 ${"%.1f".format(p.fitRmsMm)} mm" +
+            (s.scaleFromTape?.let { " · 줄자 보정 ×${"%.3f".format(it)}" } ?: " · 줄자 보정 없음") +
+            (s.analysisSec?.let { " · 분석 ${"%.1f".format(it)}초" } ?: ""),
+        color = Muted, fontSize = 12.sp,
+    )
+}
+
+/** Ball path seen from above: same scale on both axes, start at the left, target line = marker axis. */
+@Composable
 private fun TrackView(p: PuttResult, modifier: Modifier) {
     Canvas(modifier.background(Color(0xFF2E7D4F), RoundedCornerShape(8.dp))) {
         val pts = p.track
         if (pts.size < 2) return@Canvas
         val x0 = pts.first().xMm; val y0 = pts.first().yMm
         val len = maxOf(pts.maxOf { it.xMm - x0 }, 500.0)
-        val sc = (size.width * 0.9f) / len.toFloat()
+        val maxY = maxOf(pts.maxOf { kotlin.math.abs(it.yMm - y0) }, 50.0)
+        val sc = minOf(size.width * 0.9f / len.toFloat(), size.height * 0.45f / maxY.toFloat())
         val mid = size.height / 2
-        fun o(x: Double, y: Double) = Offset(size.width * 0.05f + ((x - x0) * sc).toFloat(), mid - ((y - y0) * sc * 4).toFloat())
-        // target line
-        drawLine(Color.White.copy(alpha = 0.5f), Offset(0f, mid), Offset(size.width, mid), strokeWidth = 2f)
-        val path = Path()
-        pts.forEachIndexed { i, t -> val q = o(t.xMm, t.yMm); if (i == 0) path.moveTo(q.x, q.y) else path.lineTo(q.x, q.y) }
-        drawPath(path, Color.White, style = Stroke(width = 5f))
-        p.skidDistanceMm?.let { sd -> pts.firstOrNull { it.dMm >= sd }?.let { drawCircle(Color(0xFFFFB300), 10f, o(it.xMm, it.yMm)) } }
-        drawCircle(Color.White, 10f, o(pts.first().xMm, pts.first().yMm))
+        fun o(x: Double, y: Double) = Offset(size.width * 0.05f + ((x - x0) * sc).toFloat(), mid - ((y - y0) * sc).toFloat())
+        clipRect {
+            drawLine(Color.White.copy(alpha = 0.5f), Offset(0f, mid), Offset(size.width, mid), strokeWidth = 2f)
+            // 50 cm ticks
+            var m = 500.0
+            while (m < len) { val q = o(x0 + m, y0); drawLine(Color.White.copy(alpha = 0.5f), Offset(q.x, mid - 8), Offset(q.x, mid + 8), 2f); m += 500.0 }
+            val path = Path()
+            pts.forEachIndexed { i, t -> val q = o(t.xMm, t.yMm); if (i == 0) path.moveTo(q.x, q.y) else path.lineTo(q.x, q.y) }
+            drawPath(path, Color.White, style = Stroke(width = 5f))
+            p.skidDistanceMm?.let { sd -> pts.firstOrNull { it.dMm >= sd }?.let { drawCircle(Color(0xFFFFB300), 10f, o(it.xMm, it.yMm)) } }
+            drawCircle(Color.White, 10f, o(x0, y0))
+        }
     }
 }
 
+/**
+ * Speed against distance: points = local fit over +-6 cm windows (measurement),
+ * line = skid/roll model (constant deceleration in each phase). Orange line = end of skid.
+ */
 @Composable
 private fun SpeedView(p: PuttResult, modifier: Modifier) {
     Canvas(modifier.background(Color.White, RoundedCornerShape(8.dp))) {
-        val pts = p.track
-        if (pts.size < 6) return@Canvas
-        val sp = (2 until pts.size - 2).map { i ->
-            val a = pts[i - 2]; val b = pts[i + 2]
-            a.dMm to ((b.dMm - a.dMm) / (b.tSec - a.tSec) / 1000)
+        val prof = p.speedProfile
+        if (prof.size < 3) return@Canvas
+        val maxD = maxOf(prof.last()[0], p.trackedDistanceMm)
+        val maxV = maxOf(p.launchSpeedMps * 1.15, 0.5)
+        fun o(d: Double, v: Double) = Offset((d / maxD * size.width).toFloat(), (size.height - v / maxV * size.height).toFloat())
+        clipRect {
+            // 0.5 m/s grid
+            var g = 0.5
+            while (g < maxV) { val y = o(0.0, g).y; drawLine(Color(0xFFE0E0E0), Offset(0f, y), Offset(size.width, y), 1f); g += 0.5 }
+            prof.forEach { drawCircle(Accent.copy(alpha = 0.55f), 4f, o(it[0], it[1])) }
+            val sd = p.skidDistanceMm; val a1 = p.skidDecelMps2; val a2 = p.rollDecelMps2; val vs = p.speedAtSkidEndMps
+            if (sd != null && a1 != null && a2 != null && vs != null) {
+                val path = Path()
+                var d = 0.0
+                var first = true
+                while (d <= maxD) {
+                    val v2 = if (d < sd) vs * vs + 2 * a1 * (sd - d) / 1000 else vs * vs - 2 * a2 * (d - sd) / 1000
+                    if (v2 <= 0) break
+                    val q = o(d, kotlin.math.sqrt(v2))
+                    if (first) { path.moveTo(q.x, q.y); first = false } else path.lineTo(q.x, q.y)
+                    d += 10.0
+                }
+                drawPath(path, Ink, style = Stroke(width = 3f))
+                val x = o(sd, 0.0).x
+                drawLine(Color(0xFFFFB300), Offset(x, 0f), Offset(x, size.height), 2f)
+            }
         }
-        val maxD = pts.last().dMm; val maxV = maxOf(p.launchSpeedMps * 1.2, 0.5)
-        val path = Path()
-        sp.forEachIndexed { i, (d, v) ->
-            val x = (d / maxD * size.width).toFloat(); val y = (size.height - v / maxV * size.height).toFloat()
-            if (i == 0) path.moveTo(x, y) else path.lineTo(x, y)
-        }
-        drawPath(path, Accent, style = Stroke(width = 3f))
-        p.skidDistanceMm?.let { val x = (it / maxD * size.width).toFloat(); drawLine(Color(0xFFFFB300), Offset(x, 0f), Offset(x, size.height), 2f) }
     }
 }
-
-// ---------------------------------------------------------------- history
 
 @Composable
 fun HistoryScreen(onOpen: (String) -> Unit, onBack: () -> Unit) {

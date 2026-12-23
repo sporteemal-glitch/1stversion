@@ -120,6 +120,7 @@ object Metrics {
             fitRmsMm = rms,
             ballPx = cal.ballPxDiameter(x0[0], x0[1]),
             track = pts,
+            speedProfile = prof.filterIndexed { k, _ -> k % 3 == 0 }.map { doubleArrayOf(it[0], it[1] / 1000) },
         )
     }
 }

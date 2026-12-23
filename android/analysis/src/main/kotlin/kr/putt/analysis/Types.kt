@@ -70,6 +70,8 @@ data class PuttResult(
     val fitRmsMm: Double,
     val ballPx: Double,
     val track: List<TrackPoint>,
+    /** Speed (m/s) at distance (mm), local quadratic fit over +-60 mm: (d, v) pairs. */
+    val speedProfile: List<DoubleArray> = emptyList(),
 )
 
 data class AnalysisResult(

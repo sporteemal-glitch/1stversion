@@ -54,6 +54,7 @@ object Store {
                     put("trackedDistanceMm", p.trackedDistanceMm); put("stoppedInView", p.stoppedInView)
                     put("totalDistanceMm", p.totalDistanceMm ?: JSONObject.NULL); put("fitRmsMm", p.fitRmsMm); put("ballPx", p.ballPx)
                     put("track", JSONArray().apply { p.track.forEach { put(JSONArray(listOf(it.tSec, it.xMm, it.yMm, it.dMm))) } })
+                    put("profile", JSONArray().apply { p.speedProfile.forEach { put(JSONArray(listOf(it[0], it[1]))) } })
                 })
             }
         })
@@ -73,6 +74,7 @@ object Store {
                     val a = tr.getJSONArray(j)
                     kr.putt.analysis.TrackPoint(a.getDouble(0), a.getDouble(1), a.getDouble(2), a.getDouble(3), 0.0, 0.0)
                 },
+                p.optJSONArray("profile")?.let { pr -> (0 until pr.length()).map { j -> val a = pr.getJSONArray(j); doubleArrayOf(a.getDouble(0), a.getDouble(1)) } }.orEmpty(),
             )
         }
         return Session(o.getString("id"), o.getLong("timeMs"), o.getString("video"), d(o, "cameraHeightMm"), d(o, "scaleFromTape"), putts, if (o.has("analysisSec")) d(o, "analysisSec") else null)

@@ -1,6 +1,9 @@
 package kr.putt.mvp.ui
 
+import android.app.Activity
 import android.content.Context
+import android.content.pm.ActivityInfo
+import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.graphics.Matrix
 import android.graphics.RectF
@@ -19,6 +22,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -43,6 +47,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -145,6 +150,8 @@ class PracticeController(private val ctx: Context, private val scope: CoroutineS
         } else if (rot == Surface.ROTATION_180) matrix.postRotate(180f, cx, cy)
         tv.setTransform(matrix)
     }
+
+    fun reconfigure(tv: TextureView) { mode?.let { configureTransform(tv, it.size.width, it.size.height) } }
 
     fun setAeLock(lock: Boolean) = recorder?.setAeLock(lock)
     val aeLocked get() = recorder?.aeLocked == true
@@ -271,18 +278,28 @@ fun PracticeScreen(onOpen: (String) -> Unit, onBack: () -> Unit) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
     val pc = remember { PracticeController(ctx, scope) }
-    DisposableEffect(Unit) { onDispose { pc.close() } }
+    // keep the orientation the phone is in while practising: the preview-to-video match depends on it
+    val activity = ctx as? Activity
+    DisposableEffect(Unit) {
+        activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_LOCKED
+        onDispose { pc.close(); activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED }
+    }
     var aeLock by remember { mutableStateOf(false) }
+    val portrait = LocalConfiguration.current.orientation == Configuration.ORIENTATION_PORTRAIT
+    val aspect = pc.mode?.let { if (portrait) it.size.height.toFloat() / it.size.width else it.size.width.toFloat() / it.size.height } ?: (16f / 9)
 
-    Row(Modifier.fillMaxSize().background(Color.Black)) {
-        Box(Modifier.weight(1f).fillMaxHeight()) {
+    AdaptiveRowColumn(portrait, Modifier.fillMaxSize().background(Color.Black), panel = { m ->
+        ResultPanel(pc.sessions, onOpen, m)
+    }) { previewModifier ->
+        Box(previewModifier) {
+          Box(Modifier.align(Alignment.Center).aspectRatio(aspect, matchHeightConstraintsFirst = !portrait)) {
             if (pc.mode != null) {
                 AndroidView(
                     factory = { c ->
                         TextureView(c).apply {
                             surfaceTextureListener = object : TextureView.SurfaceTextureListener {
                                 override fun onSurfaceTextureAvailable(st: SurfaceTexture, w: Int, h: Int) = pc.attach(this@apply, st)
-                                override fun onSurfaceTextureSizeChanged(st: SurfaceTexture, w: Int, h: Int) {}
+                                override fun onSurfaceTextureSizeChanged(st: SurfaceTexture, w: Int, h: Int) = pc.reconfigure(this@apply)
                                 override fun onSurfaceTextureDestroyed(st: SurfaceTexture) = true
                                 override fun onSurfaceTextureUpdated(st: SurfaceTexture) {}
                             }
@@ -299,6 +316,7 @@ fun PracticeScreen(onOpen: (String) -> Unit, onBack: () -> Unit) {
                     ball?.let { drawCircle(Color(0xFF00E676), (d * sx).toFloat().coerceAtLeast(8f), Offset((it[0] * sx).toFloat(), (it[1] * sy).toFloat()), style = Stroke(4f)) }
                 }
             }
+          }
             Column(Modifier.align(Alignment.TopStart).padding(14.dp)) {
                 Text("‹ 홈", color = Color.White, fontSize = 18.sp, modifier = Modifier.clickable { onBack() })
                 Text(pc.mode?.toString() ?: "", color = Color.White.copy(alpha = 0.7f), fontSize = 12.sp)
@@ -328,7 +346,22 @@ fun PracticeScreen(onOpen: (String) -> Unit, onBack: () -> Unit) {
                 }
             }
         }
-        ResultPanel(pc.sessions, onOpen, Modifier.width(270.dp).fillMaxHeight())
+    }
+}
+
+/** Landscape: preview left, results right. Portrait: preview top, results below. */
+@Composable
+private fun AdaptiveRowColumn(
+    portrait: Boolean, modifier: Modifier,
+    panel: @Composable (Modifier) -> Unit,
+    preview: @Composable (Modifier) -> Unit,
+) {
+    if (portrait) Column(modifier) {
+        preview(Modifier.fillMaxWidth().weight(1f))
+        panel(Modifier.fillMaxWidth().height(260.dp))
+    } else Row(modifier) {
+        preview(Modifier.weight(1f).fillMaxHeight())
+        panel(Modifier.width(270.dp).fillMaxHeight())
     }
 }
 
