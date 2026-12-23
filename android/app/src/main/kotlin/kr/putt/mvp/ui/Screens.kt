@@ -202,23 +202,26 @@ fun AnalyzingScreen(uri: Uri, label: String, onDone: (String) -> Unit, onBack: (
     var frame by remember { mutableIntStateOf(0) }
     var total by remember { mutableIntStateOf(1) }
     var error by remember { mutableStateOf<String?>(null) }
+    var elapsed by remember { mutableStateOf(0.0) }
     LaunchedEffect(uri) {
         val res = withContext(Dispatchers.Default) {
             runCatching {
-                total = MediaCodecFrameSource(ctx, uri).use { s -> var n = 0; while (s.next(false) != null) n++; n }.coerceAtLeast(1)
-                Analyzer(Settings.load(ctx)).analyze({ MediaCodecFrameSource(ctx, uri) }) { p, f -> pass = p; frame = f }
+                val t0 = System.currentTimeMillis()
+                val r = Analyzer(Settings.load(ctx)).analyze({ MediaCodecFrameSource(ctx, uri).also { total = it.frameCount.coerceAtLeast(1) } }) { p, f -> pass = p; frame = f }
+                elapsed = (System.currentTimeMillis() - t0) / 1000.0
+                r
             }
         }
         res.onSuccess { r ->
             if (r.putts.isEmpty()) error = r.message ?: "퍼트를 찾지 못했습니다"
-            else onDone(Store.save(ctx, uri.toString(), r).id)
+            else onDone(Store.save(ctx, uri.toString(), r, elapsed).id)
         }.onFailure { error = it.message ?: it.toString() }
     }
     Page("분석 중", onBack = onBack) {
         Text(label, color = Muted)
         Spacer(Modifier.height(16.dp))
         if (error == null) {
-            Text(if (pass == 1) "1/2 마커 인식" else "2/2 볼 추적", fontSize = 18.sp, color = Ink)
+            Text(if (pass == 1) "마커 인식·볼 추적" else "볼 추적 (2차)", fontSize = 18.sp, color = Ink)
             Spacer(Modifier.height(8.dp))
             LinearProgressIndicator(progress = { frame.toFloat() / total }, modifier = Modifier.fillMaxWidth())
             Text("$frame / $total 프레임", color = Muted, fontSize = 13.sp)
@@ -276,7 +279,8 @@ fun ResultScreen(sessionId: String, onAgain: () -> Unit, onHome: () -> Unit) {
                 }
                 Text(
                     "구름 감속 ${f2(p.rollDecelMps2)} m/s² · 화면 추적 ${"%.2f".format(p.trackedDistanceMm / 1000)} m · 볼 ${"%.0f".format(p.ballPx)} px · 맞춤 오차 ${"%.1f".format(p.fitRmsMm)} mm" +
-                        (s.scaleFromTape?.let { " · 줄자 보정 ×${"%.3f".format(it)}" } ?: " · 줄자 보정 없음"),
+                        (s.scaleFromTape?.let { " · 줄자 보정 ×${"%.3f".format(it)}" } ?: " · 줄자 보정 없음") +
+                        (s.analysisSec?.let { " · 분석 ${"%.1f".format(it)}초" } ?: ""),
                     color = Muted, fontSize = 12.sp,
                 )
             }

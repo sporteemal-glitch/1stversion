@@ -17,14 +17,15 @@ data class Session(
     val cameraHeightMm: Double?,
     val scaleFromTape: Double?,
     val putts: List<PuttResult>,
+    val analysisSec: Double? = null,
 )
 
 object Store {
     private fun dir(ctx: Context) = File(ctx.filesDir, "results").apply { mkdirs() }
     fun videoDir(ctx: Context): File = File(ctx.getExternalFilesDir(null) ?: ctx.filesDir, "videos").apply { mkdirs() }
 
-    fun save(ctx: Context, video: String, r: AnalysisResult): Session {
-        val s = Session(System.currentTimeMillis().toString(), System.currentTimeMillis(), video, r.cameraHeightMm, r.scaleFromTape, r.putts)
+    fun save(ctx: Context, video: String, r: AnalysisResult, analysisSec: Double? = null): Session {
+        val s = Session(System.currentTimeMillis().toString(), System.currentTimeMillis(), video, r.cameraHeightMm, r.scaleFromTape, r.putts, analysisSec)
         File(dir(ctx), "${s.id}.json").writeText(toJson(s).toString())
         return s
     }
@@ -42,6 +43,7 @@ object Store {
     private fun toJson(s: Session) = JSONObject().apply {
         put("id", s.id); put("timeMs", s.timeMs); put("video", s.video)
         put("cameraHeightMm", s.cameraHeightMm ?: JSONObject.NULL); put("scaleFromTape", s.scaleFromTape ?: JSONObject.NULL)
+        put("analysisSec", s.analysisSec ?: JSONObject.NULL)
         put("putts", JSONArray().apply {
             s.putts.forEach { p ->
                 put(JSONObject().apply {
@@ -73,7 +75,7 @@ object Store {
                 },
             )
         }
-        return Session(o.getString("id"), o.getLong("timeMs"), o.getString("video"), d(o, "cameraHeightMm"), d(o, "scaleFromTape"), putts)
+        return Session(o.getString("id"), o.getLong("timeMs"), o.getString("video"), d(o, "cameraHeightMm"), d(o, "scaleFromTape"), putts, if (o.has("analysisSec")) d(o, "analysisSec") else null)
     }
 }
 

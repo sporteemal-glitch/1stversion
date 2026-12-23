@@ -2,8 +2,19 @@ package kr.putt.analysis
 
 import org.opencv.core.Mat
 
-/** One decoded video frame. [bgr] is owned by the source and valid until the next call. */
-class Frame(val index: Int, val timeSec: Double, val bgr: Mat)
+/**
+ * Pixel access to one decoded frame, valid until the source's next call.
+ * Only the parts the analysis needs are converted: the grey (luma) image for markers and
+ * small colour crops around the ball.
+ */
+interface FrameData {
+    /** Full-frame 8-bit grey image into [out]. */
+    fun gray(out: Mat)
+    /** BGR crop (x, y, w, h even) into [out]. */
+    fun cropBgr(x: Int, y: Int, w: Int, h: Int, out: Mat)
+}
+
+class Frame(val index: Int, val timeSec: Double, val data: FrameData?)
 
 /** Sequential frame reader (Android: MediaCodec, desktop: ffmpeg pipe). */
 interface FrameSource : AutoCloseable {
@@ -11,7 +22,9 @@ interface FrameSource : AutoCloseable {
     val height: Int
     /** Real capture rate (240 for slow motion), used to convert frame index to real time. */
     val captureFps: Double
-    /** Next frame, or null at the end. When [decodePixels] is false the frame may carry an empty Mat. */
+    /** Number of frames if known without decoding (for progress). */
+    val frameCount: Int?
+    /** Next frame, or null at the end. When [decodePixels] is false the frame carries no pixels. */
     fun next(decodePixels: Boolean = true): Frame?
 }
 
@@ -31,7 +44,9 @@ data class AnalysisConfig(
     /** Focal length in pixels; null = 0.651 x image width (estimated for the Galaxy 1x lens). */
     val focalPx: Double? = null,
     val tape: TapeDistances = TapeDistances(),
-    val calibSampleEvery: Int = 8,
+    val calibSampleEvery: Int = 4,
+    /** Calibrate as soon as every marker has been seen this many times. */
+    val calibEnoughDetections: Int = 30,
 )
 
 data class TrackPoint(val tSec: Double, val xMm: Double, val yMm: Double, val dMm: Double, val u: Double, val v: Double)

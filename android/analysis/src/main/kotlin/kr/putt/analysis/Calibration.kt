@@ -8,7 +8,6 @@ import org.opencv.core.MatOfPoint2f
 import org.opencv.core.MatOfPoint3f
 import org.opencv.core.Point
 import org.opencv.core.Point3
-import org.opencv.imgproc.Imgproc
 import org.opencv.objdetect.ArucoDetector
 import org.opencv.objdetect.DetectorParameters
 import org.opencv.objdetect.Objdetect
@@ -23,10 +22,7 @@ class MarkerAccumulator {
         ArucoDetector(Objdetect.getPredefinedDictionary(Objdetect.DICT_4X4_50), p)
     }
     private val acc = HashMap<Int, MutableList<DoubleArray>>()
-    private val gray = Mat()
-
-    fun add(bgr: Mat) {
-        Imgproc.cvtColor(bgr, gray, Imgproc.COLOR_BGR2GRAY)
+    fun add(gray: Mat) {
         val corners = ArrayList<Mat>()
         val ids = Mat()
         det.detectMarkers(gray, corners, ids)
@@ -45,6 +41,8 @@ class MarkerAccumulator {
     }
 
     fun counts(): Map<Int, Int> = acc.mapValues { it.value.size }
+
+    fun hasAll(minEach: Int): Boolean = (0..3).all { (acc[it]?.size ?: 0) >= minEach }
 
     /** id -> 4 corners (x0,y0,...,x3,y3), median over frames. */
     fun medianCorners(): Map<Int, DoubleArray> = acc.mapValues { (_, list) ->

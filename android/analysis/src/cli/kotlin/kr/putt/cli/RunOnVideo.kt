@@ -3,7 +3,10 @@ package kr.putt.cli
 import kr.putt.analysis.AnalysisConfig
 import kr.putt.analysis.Analyzer
 import kr.putt.analysis.Frame
+import kr.putt.analysis.FrameData
 import kr.putt.analysis.FrameSource
+import org.opencv.core.Rect
+import org.opencv.imgproc.Imgproc
 import kr.putt.analysis.TapeDistances
 import org.opencv.core.CvType
 import org.opencv.core.Mat
@@ -15,6 +18,9 @@ class FfmpegFrameSource(path: String) : FrameSource {
     override val width: Int
     override val height: Int
     override val captureFps: Double
+    override val frameCount: Int? = null
+    var converted = 0
+        private set
     private val proc: Process
     private val inp: DataInputStream
     private val buf: ByteArray
@@ -37,14 +43,21 @@ class FfmpegFrameSource(path: String) : FrameSource {
         mat = Mat(height, width, CvType.CV_8UC3)
     }
 
+    private val data = object : FrameData {
+        override fun gray(out: Mat) { converted++; Imgproc.cvtColor(mat, out, Imgproc.COLOR_BGR2GRAY) }
+        override fun cropBgr(x: Int, y: Int, w: Int, h: Int, out: Mat) { converted++; mat.submat(Rect(x, y, w, h)).copyTo(out) }
+    }
+
     override fun next(decodePixels: Boolean): Frame? {
         try { inp.readFully(buf) } catch (e: java.io.EOFException) { return null }
-        mat.put(0, 0, buf)
-        val f = Frame(idx, idx / captureFps, mat); idx++; return f
+        if (decodePixels) mat.put(0, 0, buf)
+        val f = Frame(idx, idx / captureFps, if (decodePixels) data else null); idx++; return f
     }
 
     override fun close() { proc.destroy() }
 }
+
+private var last: FfmpegFrameSource? = null
 
 fun main(args: Array<String>) {
     nu.pattern.OpenCV.loadLocally()
@@ -52,8 +65,10 @@ fun main(args: Array<String>) {
     val tape = args.drop(1).map { it.toDouble() }
     val cfg = AnalysisConfig(tape = if (tape.size == 5) TapeDistances(tape[0], tape[1], tape[2], tape[3], tape[4]) else TapeDistances())
     val t0 = System.currentTimeMillis()
-    val res = Analyzer(cfg).analyze({ FfmpegFrameSource(video) })
-    println("file=${File(video).name} markers=${res.markersFound} camH=${"%.0f".format(res.cameraHeightMm)} time=${System.currentTimeMillis() - t0}ms msg=${res.message}")
+    var passes = 0; var used = 0; var frames = 0
+    val res = Analyzer(cfg).analyze({ passes++; FfmpegFrameSource(video).also { src -> Runtime.getRuntime().addShutdownHook(Thread {}) ; last = src } }) { _, f -> frames = f }
+    used = last?.converted ?: 0
+    println("file=${File(video).name} markers=${res.markersFound} camH=${"%.0f".format(res.cameraHeightMm)} time=${System.currentTimeMillis() - t0}ms passes=$passes frames=${frames + 1} lastPassConversions=$used msg=${res.message}")
     for ((i, p) in res.putts.withIndex()) {
         println("putt $i: impact=%.3fs dir=%.2f° speed=%.3f m/s decel=%.2f skid=%s mm vSkid=%s aSkid=%s aRoll=%s tracked=%.0f stopped=%s total=%s rms=%.2f ballPx=%.1f".format(
             p.impactTimeSec, p.startDirectionDeg, p.launchSpeedMps, p.launchDecelMps2,

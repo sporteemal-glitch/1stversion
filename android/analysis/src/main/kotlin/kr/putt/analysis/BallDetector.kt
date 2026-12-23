@@ -2,7 +2,6 @@ package kr.putt.analysis
 
 import org.opencv.core.CvType
 import org.opencv.core.Mat
-import org.opencv.core.Rect
 import org.opencv.imgproc.Imgproc
 import kotlin.math.PI
 import kotlin.math.max
@@ -17,22 +16,22 @@ class BallDetector(private val cal: PlaneCalibration) {
     class Hit(val u: Double, val v: Double, val areaRatio: Double)
 
     private val hsv = Mat()
+    private val crop = Mat()
     private val mask = Mat()
     private val labels = Mat()
     private val stats = Mat()
     private val cents = Mat()
 
-    fun find(bgr: Mat, cu: Double, cv: Double, rad: Double): Hit? {
-        val x0 = max(cu - rad, 0.0).toInt()
-        val y0 = max(cv - rad, 0.0).toInt()
-        val x1 = min(cu + rad, bgr.cols().toDouble()).toInt()
-        val y1 = min(cv + rad, bgr.rows().toDouble()).toInt()
+    fun find(frame: FrameData, imgW: Int, imgH: Int, cu: Double, cv: Double, rad: Double): Hit? {
+        val x0 = max(cu - rad, 0.0).toInt() and 1.inv()
+        val y0 = max(cv - rad, 0.0).toInt() and 1.inv()
+        val x1 = min(cu + rad, imgW.toDouble()).toInt() and 1.inv()
+        val y1 = min(cv + rad, imgH.toDouble()).toInt() and 1.inv()
         val w = x1 - x0
         val h = y1 - y0
         if (w < 8 || h < 8) return null
-        val roi = bgr.submat(Rect(x0, y0, w, h))
-        Imgproc.cvtColor(roi, hsv, Imgproc.COLOR_BGR2HSV)
-        roi.release()
+        frame.cropBgr(x0, y0, w, h, crop)
+        Imgproc.cvtColor(crop, hsv, Imgproc.COLOR_BGR2HSV)
         val buf = ByteArray(w * h * 3)
         hsv.get(0, 0, buf)
         // median V on a sparse grid
@@ -65,24 +64,26 @@ class BallDetector(private val cal: PlaneCalibration) {
         if (n < 2) return null
         val lab = IntArray(w * h)
         labels.get(0, 0, lab)
+        val st = IntArray(n * 5); stats.get(0, 0, st)
+        val ce = DoubleArray(n * 2); cents.get(0, 0, ce)
         var best: Hit? = null
         var bestDist = Double.MAX_VALUE
         for (i in 1 until n) {
-            val area = stats.get(i, Imgproc.CC_STAT_AREA)[0]
+            val area = st[i * 5 + Imgproc.CC_STAT_AREA].toDouble()
             if (area < 15) continue
-            val bw = stats.get(i, Imgproc.CC_STAT_WIDTH)[0]
-            val bh = stats.get(i, Imgproc.CC_STAT_HEIGHT)[0]
+            val bw = st[i * 5 + Imgproc.CC_STAT_WIDTH].toDouble()
+            val bh = st[i * 5 + Imgproc.CC_STAT_HEIGHT].toDouble()
             if (min(bw, bh) / max(bw, bh) < 0.5) continue
-            val ccu = cents.get(i, 0)[0] + x0
-            val ccv = cents.get(i, 1)[0] + y0
+            val ccu = ce[i * 2] + x0
+            val ccv = ce[i * 2 + 1] + y0
             val pp = cal.pixelToPlane(ccu, ccv)
             val d = cal.ballPxDiameter(pp[0], pp[1])
             val ratio = area / (PI * d * d / 4)
             if (ratio < 0.3 || ratio > 2.2) continue
             if (cal.distanceToNearestMarker(pp[0], pp[1]) < 200 * cal.scale) continue
             // weighted centre
-            val bx = stats.get(i, Imgproc.CC_STAT_LEFT)[0].toInt()
-            val by = stats.get(i, Imgproc.CC_STAT_TOP)[0].toInt()
+            val bx = st[i * 5 + Imgproc.CC_STAT_LEFT]
+            val by = st[i * 5 + Imgproc.CC_STAT_TOP]
             var sw = 0.0; var sx = 0.0; var sy = 0.0
             for (yy in by until by + bh.toInt()) for (xx in bx until bx + bw.toInt()) {
                 val k = yy * w + xx
