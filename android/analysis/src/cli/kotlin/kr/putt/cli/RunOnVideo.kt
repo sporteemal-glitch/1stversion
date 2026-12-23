@@ -14,7 +14,7 @@ import java.io.DataInputStream
 import java.io.File
 
 /** Desktop frame source: ffmpeg decodes to raw BGR on a pipe. */
-class FfmpegFrameSource(path: String) : FrameSource {
+class FfmpegFrameSource(path: String, private val startFrame: Int = 0, maxFrames: Int? = null) : FrameSource {
     override val width: Int
     override val height: Int
     override val captureFps: Double
@@ -25,7 +25,7 @@ class FfmpegFrameSource(path: String) : FrameSource {
     private val inp: DataInputStream
     private val buf: ByteArray
     private val mat: Mat
-    private var idx = 0
+    private var idx = startFrame
 
     init {
         val probe = ProcessBuilder("ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries",
@@ -36,7 +36,9 @@ class FfmpegFrameSource(path: String) : FrameSource {
         val cap = tag("com.android.capture.fps")?.toDoubleOrNull()
         val rf = tag("r_frame_rate")!!.split("/").let { it[0].toDouble() / it[1].toDouble() }
         captureFps = cap ?: rf
-        proc = ProcessBuilder("ffmpeg", "-v", "error", "-i", path, "-f", "rawvideo", "-pix_fmt", "bgr24", "-")
+        val ss = if (startFrame > 0) listOf("-ss", "%.4f".format(startFrame / rf)) else emptyList()
+        val lim = if (maxFrames != null) listOf("-frames:v", "$maxFrames") else emptyList()
+        proc = ProcessBuilder(listOf("ffmpeg", "-v", "error") + ss + listOf("-i", path) + lim + listOf("-f", "rawvideo", "-pix_fmt", "bgr24", "-"))
             .redirectError(ProcessBuilder.Redirect.DISCARD).start()
         inp = DataInputStream(proc.inputStream.buffered(1 shl 22))
         buf = ByteArray(width * height * 3)
@@ -62,6 +64,19 @@ private var last: FfmpegFrameSource? = null
 fun main(args: Array<String>) {
     nu.pattern.OpenCV.loadLocally()
     val video = args[0]
+    if (args.size >= 2 && args[1] == "--monitor") { simulate(video); return }
+    if (args.size >= 3 && args[1] == "--window") {
+        // calibrate on the first 2 s, then track from the given frame only
+        val a = Analyzer()
+        val t0 = System.currentTimeMillis()
+        val c = a.calibrate { FfmpegFrameSource(video, 0, 480) }
+        val t1 = System.currentTimeMillis()
+        val r = a.analyzeWith(c, { FfmpegFrameSource(video, args[2].toInt(), args.getOrNull(3)?.toInt()) })
+        val t2 = System.currentTimeMillis()
+        println("window: calib=${t1 - t0}ms track=${t2 - t1}ms markers=${c.counts} msg=${r.message}")
+        r.putts.forEach { p -> println("putt: impact=%.3fs dir=%.2f speed=%.3f skid=%s tracked=%.0f".format(p.impactTimeSec, p.startDirectionDeg, p.launchSpeedMps, p.skidDistanceMm, p.trackedDistanceMm)) }
+        return
+    }
     val tape = args.drop(1).map { it.toDouble() }
     val cfg = AnalysisConfig(tape = if (tape.size == 5) TapeDistances(tape[0], tape[1], tape[2], tape[3], tape[4]) else TapeDistances())
     val t0 = System.currentTimeMillis()

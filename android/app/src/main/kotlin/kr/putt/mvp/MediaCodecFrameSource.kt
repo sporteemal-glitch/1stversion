@@ -20,7 +20,8 @@ import org.opencv.imgproc.Imgproc
  * Real capture rate: the slow-motion tag (com.android.capture.fps) when present, else the
  * average rate of the sample timestamps (a file recorded by this app at 240 fps).
  */
-class MediaCodecFrameSource(ctx: Context, uri: Uri) : FrameSource {
+/** [startSec]: skip everything before this file time (decoding starts at the previous key frame). */
+class MediaCodecFrameSource(ctx: Context, uri: Uri, private val startSec: Double = 0.0) : FrameSource {
     private val extractor = MediaExtractor()
     private val codec: MediaCodec
     override val width: Int
@@ -30,7 +31,8 @@ class MediaCodecFrameSource(ctx: Context, uri: Uri) : FrameSource {
     private val info = MediaCodec.BufferInfo()
     private var inputDone = false
     private var outputDone = false
-    private var index = 0
+    private var tsFpsVal = 30.0
+    private var firstPtsUs = 0L
     private var heldIndex = -1
     private var heldImage: Image? = null
     private val yuv = Mat()
@@ -58,6 +60,9 @@ class MediaCodecFrameSource(ctx: Context, uri: Uri) : FrameSource {
         extractor.seekTo(0, MediaExtractor.SEEK_TO_CLOSEST_SYNC)
         frameCount = n
         val tsFps = if (n > 1 && last > first) (n - 1) * 1e6 / (last - first) else 30.0
+        tsFpsVal = tsFps
+        firstPtsUs = maxOf(first, 0L)
+        if (startSec > 0) extractor.seekTo(firstPtsUs + (startSec * 1e6).toLong(), MediaExtractor.SEEK_TO_PREVIOUS_SYNC)
         val tagFps = runCatching {
             val r = MediaMetadataRetriever()
             try {
@@ -124,9 +129,11 @@ class MediaCodecFrameSource(ctx: Context, uri: Uri) : FrameSource {
     override fun next(decodePixels: Boolean): Frame? {
         releaseHeld()
         while (!outputDone) {
-            if (!inputDone) {
-                val ii = codec.dequeueInputBuffer(5000)
-                if (ii >= 0) {
+            // feed every free input buffer without waiting
+            while (!inputDone) {
+                val ii = codec.dequeueInputBuffer(0)
+                if (ii < 0) break
+                run {
                     val buf = codec.getInputBuffer(ii)!!
                     val size = extractor.readSampleData(buf, 0)
                     if (size < 0) {
@@ -138,9 +145,14 @@ class MediaCodecFrameSource(ctx: Context, uri: Uri) : FrameSource {
                     }
                 }
             }
-            val oi = codec.dequeueOutputBuffer(info, 5000)
+            val oi = codec.dequeueOutputBuffer(info, 2000)
             if (oi >= 0) {
                 if (info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0) outputDone = true
+                // frames before the requested start: decoded (needed for the reference chain) but skipped
+                if (info.size > 0 && startSec > 0 && info.presentationTimeUs - firstPtsUs < (startSec * 1e6).toLong()) {
+                    codec.releaseOutputBuffer(oi, false)
+                    continue
+                }
                 if (info.size > 0) {
                     var d: FrameData? = null
                     if (decodePixels) {
@@ -149,9 +161,9 @@ class MediaCodecFrameSource(ctx: Context, uri: Uri) : FrameSource {
                         if (heldImage != null) d = data
                     } else codec.releaseOutputBuffer(oi, false)
                     if (d == null && heldIndex >= 0) releaseHeld()
-                    val f = Frame(index, index / captureFps, d)
-                    index++
-                    return f
+                    // index from the timestamp, so a late start keeps the file's own frame numbers
+                    val index = Math.round((info.presentationTimeUs - firstPtsUs) * tsFpsVal / 1e6).toInt()
+                    return Frame(index, index / captureFps, d)
                 }
                 codec.releaseOutputBuffer(oi, false)
             }

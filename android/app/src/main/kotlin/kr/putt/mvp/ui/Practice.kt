@@ -1,0 +1,365 @@
+package kr.putt.mvp.ui
+
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.Matrix
+import android.graphics.RectF
+import android.graphics.SurfaceTexture
+import android.net.Uri
+import android.os.Build
+import android.os.SystemClock
+import android.view.Surface
+import android.view.TextureView
+import android.view.WindowManager
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Button
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.viewinterop.AndroidView
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.asCoroutineDispatcher
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kr.putt.analysis.Analyzer
+import kr.putt.mvp.HighSpeedModes
+import kr.putt.mvp.HighSpeedRecorder
+import kr.putt.mvp.MediaCodecFrameSource
+import kr.putt.analysis.PreviewMapping
+import kr.putt.analysis.PreviewMonitor
+import kr.putt.mvp.Session
+import kr.putt.mvp.Settings
+import kr.putt.mvp.Store
+import org.opencv.android.Utils
+import org.opencv.core.Mat
+import org.opencv.imgproc.Imgproc
+import java.io.File
+import java.util.concurrent.Executors
+import kotlin.math.abs
+import kotlin.math.max
+
+/**
+ * Automatic practice: one setup recording calibrates the markers; after that the preview is
+ * watched for the ball, each putt is cut out of the continuous recording and analysed, and the
+ * result appears on screen while recording continues for the next putt.
+ */
+class PracticeController(private val ctx: Context, private val scope: CoroutineScope) {
+    enum class Phase { PREVIEW, CALIBRATING, ARMED, ERROR }
+
+    val mode = HighSpeedModes.best(ctx)
+    var phase by mutableStateOf(Phase.PREVIEW)
+    var message by mutableStateOf<String?>(null)
+    var monitorState by mutableStateOf(PreviewMonitor.State.WAIT_BALL)
+    var analyzing by mutableIntStateOf(0)
+    var overlay by mutableStateOf<Triple<DoubleArray?, DoubleArray, Double>?>(null) // ball, search, diameter (preview px)
+    val sessions = mutableStateListOf<Session>()
+
+    private val recCtx = Executors.newSingleThreadExecutor().asCoroutineDispatcher()
+    private val anaCtx = Executors.newSingleThreadExecutor().asCoroutineDispatcher()
+    private val monCtx = Executors.newSingleThreadExecutor().asCoroutineDispatcher()
+    private var recorder: HighSpeedRecorder? = null
+    private var view: TextureView? = null
+    private var calibrated: Analyzer.Calibrated? = null
+    private var monitor: PreviewMonitor? = null
+    private var loop: Job? = null
+    private val bmp = Bitmap.createBitmap(PW, PH, Bitmap.Config.ARGB_8888)
+    private val rgba = Mat()
+    private val previewBgr = Mat()
+    @Volatile private var busy = false
+    @Volatile private var cutting = false
+    private val kept = ArrayDeque<File>()
+
+    init {
+        recorder = mode?.let { m ->
+            runCatching { HighSpeedRecorder(ctx, m, Store.videoDir(ctx)) { e -> scope.launch { fail(e) } } }
+                .onFailure { message = "카메라 준비 실패: ${it.message}"; phase = Phase.ERROR }.getOrNull()
+        }
+        recorder?.let { r ->
+            val rot = displayRotationDegrees()
+            r.orientationHint = (r.sensorOrientation() - rot + 360) % 360
+        }
+        if (mode == null) { message = "이 폰은 앱 내 고속 촬영을 지원하지 않습니다"; phase = Phase.ERROR }
+    }
+
+    private fun displayRotationDegrees(): Int {
+        val rot = if (Build.VERSION.SDK_INT >= 30) ctx.display?.rotation ?: 0
+        else @Suppress("DEPRECATION") (ctx.getSystemService(WindowManager::class.java).defaultDisplay.rotation)
+        return when (rot) { Surface.ROTATION_90 -> 90; Surface.ROTATION_180 -> 180; Surface.ROTATION_270 -> 270; else -> 0 }
+    }
+
+    fun attach(tv: TextureView, st: SurfaceTexture) {
+        view = tv
+        val m = mode ?: return
+        configureTransform(tv, m.size.width, m.size.height)
+        runCatching { recorder?.open(st) }.onFailure { fail("카메라 열기 실패: ${it.message}") }
+    }
+
+    private fun configureTransform(tv: TextureView, bw: Int, bh: Int) {
+        val rot = if (Build.VERSION.SDK_INT >= 30) ctx.display?.rotation ?: 0 else Surface.ROTATION_90
+        val w = tv.width.toFloat(); val h = tv.height.toFloat()
+        if (w == 0f || h == 0f) return
+        val matrix = Matrix()
+        val viewRect = RectF(0f, 0f, w, h)
+        val bufRect = RectF(0f, 0f, bh.toFloat(), bw.toFloat())
+        val cx = viewRect.centerX(); val cy = viewRect.centerY()
+        if (rot == Surface.ROTATION_90 || rot == Surface.ROTATION_270) {
+            bufRect.offset(cx - bufRect.centerX(), cy - bufRect.centerY())
+            matrix.setRectToRect(viewRect, bufRect, Matrix.ScaleToFit.FILL)
+            val s = max(h / bh, w / bw)
+            matrix.postScale(s, s, cx, cy)
+            matrix.postRotate(90f * (rot - 2), cx, cy)
+        } else if (rot == Surface.ROTATION_180) matrix.postRotate(180f, cx, cy)
+        tv.setTransform(matrix)
+    }
+
+    fun setAeLock(lock: Boolean) = recorder?.setAeLock(lock)
+    val aeLocked get() = recorder?.aeLocked == true
+
+    private fun fail(msg: String) { message = msg; phase = Phase.ERROR }
+
+    private fun grabPreview(): Bitmap? = view?.takeIf { it.isAvailable }?.getBitmap(bmp)
+
+    /** Setup: 1.5 s recording -> marker calibration -> preview mapping -> continuous recording. */
+    fun setup() {
+        val r = recorder ?: return
+        loop?.cancel(); monitor = null; overlay = null
+        phase = Phase.CALIBRATING; message = "마커 인식 중… 폰과 마커를 움직이지 마세요"
+        if (!r.aeLocked) r.setAeLock(true)
+        scope.launch {
+            try {
+                if (r.isRecording) withContext(recCtx) { r.stop()?.delete() }
+                withContext(recCtx) { r.start() }
+                delay(1500)
+                val f = withContext(recCtx) { r.stop() } ?: throw IllegalStateException("보정 영상 저장 실패")
+                val pv = grabPreview() ?: throw IllegalStateException("미리보기 화면을 읽지 못했습니다")
+                val pg = Mat(); Utils.bitmapToMat(pv, pg); Imgproc.cvtColor(pg, pg, Imgproc.COLOR_RGBA2GRAY)
+                val c = withContext(anaCtx) { Analyzer(Settings.load(ctx)).calibrate { MediaCodecFrameSource(ctx, Uri.fromFile(f)) } }
+                f.delete()
+                val map = withContext(anaCtx) { PreviewMapping.find(c.sampleGray, pg) }
+                if (map.score < 0.4) throw IllegalStateException("미리보기와 녹화 영상을 맞추지 못했습니다 (일치도 ${"%.2f".format(map.score)})")
+                calibrated = c
+                monitor = PreviewMonitor(c, map)
+                withContext(recCtx) { r.start() }
+                phase = Phase.ARMED
+                message = "보정 완료 · 카메라 높이 ${"%.2f".format(c.cal.cameraHeightMm / 1000)} m"
+                startLoop()
+            } catch (e: Exception) {
+                fail(e.message ?: e.toString())
+            }
+        }
+    }
+
+    private fun startLoop() {
+        loop = scope.launch {
+            val listener = object : PreviewMonitor.Listener {
+                override fun onState(s: PreviewMonitor.State) { scope.launch { monitorState = s } }
+                override fun onPutt(startMs: Long, endMs: Long) { scope.launch { cut(startMs) } }
+            }
+            while (true) {
+                delay(45)
+                val m = monitor ?: continue
+                val r = recorder ?: continue
+                // keep files short while waiting: restart the recording every 20 s when no ball is moving
+                val now = SystemClock.elapsedRealtime()
+                if (!cutting && r.isRecording && now - r.startedAtMs > 20_000 &&
+                    (m.state == PreviewMonitor.State.WAIT_BALL || m.state == PreviewMonitor.State.COOLDOWN)
+                ) {
+                    cutting = true
+                    launch(recCtx) { runCatching { r.stop()?.delete(); r.start() }; cutting = false }
+                }
+                if (busy) continue
+                val b = grabPreview() ?: continue
+                busy = true
+                launch(monCtx) {
+                    try {
+                        Utils.bitmapToMat(b, rgba)
+                        Imgproc.cvtColor(rgba, previewBgr, Imgproc.COLOR_RGBA2BGR)
+                        m.process(previewBgr, SystemClock.elapsedRealtime(), listener)
+                    } finally { busy = false }
+                    val ov = Triple(m.ballOverlay(), m.searchPoint(), m.ballDiameter())
+                    scope.launch { overlay = ov }
+                }
+            }
+        }
+    }
+
+    /** Ends the current file right after a putt, restarts recording, analyses the putt window. */
+    private fun cut(startMs: Long) {
+        val r = recorder ?: return
+        val c = calibrated ?: return
+        scope.launch {
+            cutting = true
+            val (f, fileStart) = withContext(recCtx) {
+                val fs = r.startedAtMs
+                val file = r.stop()
+                runCatching { r.start() }
+                file to fs
+            }
+            cutting = false
+            if (f == null) { message = "녹화 파일 저장 실패"; return@launch }
+            analyzing++
+            try {
+                val t0 = SystemClock.elapsedRealtime()
+                val off = (startMs - fileStart) / 1000.0
+                val res = withContext(anaCtx) {
+                    val a = Analyzer(Settings.load(ctx))
+                    val uri = Uri.fromFile(f)
+                    var rr = a.analyzeWith(c, { MediaCodecFrameSource(ctx, uri, max(0.0, off - 1.5)) })
+                    if (rr.putts.isEmpty() && off > 1.5) rr = a.analyzeWith(c, { MediaCodecFrameSource(ctx, uri, max(0.0, off - 6.0)) })
+                    rr
+                }
+                val sec = (SystemClock.elapsedRealtime() - t0) / 1000.0
+                if (res.putts.isNotEmpty()) {
+                    sessions.add(0, Store.save(ctx, f.name, res, sec))
+                    message = "분석 ${"%.1f".format(sec)}초"
+                } else message = "퍼트를 인식하지 못했습니다 (볼을 다시 놓고 퍼트하세요)"
+            } catch (e: Exception) {
+                message = "분석 실패: ${e.message}"
+            } finally {
+                analyzing--
+                kept.addLast(f)
+                while (kept.size > 3) kept.removeFirst().delete()
+            }
+        }
+    }
+
+    fun close() {
+        loop?.cancel()
+        recorder?.close(); recorder = null
+        recCtx.close(); anaCtx.close(); monCtx.close()
+    }
+
+    companion object { const val PW = 960; const val PH = 540 }
+}
+
+@Composable
+fun PracticeScreen(onOpen: (String) -> Unit, onBack: () -> Unit) {
+    val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val pc = remember { PracticeController(ctx, scope) }
+    DisposableEffect(Unit) { onDispose { pc.close() } }
+    var aeLock by remember { mutableStateOf(false) }
+
+    Row(Modifier.fillMaxSize().background(Color.Black)) {
+        Box(Modifier.weight(1f).fillMaxHeight()) {
+            if (pc.mode != null) {
+                AndroidView(
+                    factory = { c ->
+                        TextureView(c).apply {
+                            surfaceTextureListener = object : TextureView.SurfaceTextureListener {
+                                override fun onSurfaceTextureAvailable(st: SurfaceTexture, w: Int, h: Int) = pc.attach(this@apply, st)
+                                override fun onSurfaceTextureSizeChanged(st: SurfaceTexture, w: Int, h: Int) {}
+                                override fun onSurfaceTextureDestroyed(st: SurfaceTexture) = true
+                                override fun onSurfaceTextureUpdated(st: SurfaceTexture) {}
+                            }
+                        }
+                    },
+                    modifier = Modifier.fillMaxSize(),
+                )
+                // ball / search area overlay (preview bitmap pixels scaled to the view)
+                Canvas(Modifier.fillMaxSize()) {
+                    val ov = pc.overlay ?: return@Canvas
+                    val sx = size.width / PracticeController.PW; val sy = size.height / PracticeController.PH
+                    val (ball, search, d) = ov
+                    drawCircle(Color.White.copy(alpha = 0.35f), (6 * d * sx).toFloat(), Offset((search[0] * sx).toFloat(), (search[1] * sy).toFloat()), style = Stroke(2f))
+                    ball?.let { drawCircle(Color(0xFF00E676), (d * sx).toFloat().coerceAtLeast(8f), Offset((it[0] * sx).toFloat(), (it[1] * sy).toFloat()), style = Stroke(4f)) }
+                }
+            }
+            Column(Modifier.align(Alignment.TopStart).padding(14.dp)) {
+                Text("‹ 홈", color = Color.White, fontSize = 18.sp, modifier = Modifier.clickable { onBack() })
+                Text(pc.mode?.toString() ?: "", color = Color.White.copy(alpha = 0.7f), fontSize = 12.sp)
+                Spacer(Modifier.height(6.dp))
+                val status = when (pc.phase) {
+                    PracticeController.Phase.PREVIEW -> "마커 4장과 볼이 화면에 모두 보이게 놓고 [준비 완료]를 누르세요"
+                    PracticeController.Phase.CALIBRATING -> "마커 인식 중…"
+                    PracticeController.Phase.ERROR -> "오류"
+                    PracticeController.Phase.ARMED -> when (pc.monitorState) {
+                        PreviewMonitor.State.WAIT_BALL -> "볼을 출발 위치에 놓으세요"
+                        PreviewMonitor.State.READY -> "준비됨 · 퍼트하세요"
+                        PreviewMonitor.State.MOVING -> "볼 이동 중"
+                        PreviewMonitor.State.COOLDOWN -> "퍼트 인식 · 분석 중"
+                    }
+                }
+                Text(status, color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold,
+                    modifier = Modifier.background(Color.Black.copy(alpha = 0.45f), RoundedCornerShape(6.dp)).padding(8.dp))
+                pc.message?.let { Text(it, color = if (pc.phase == PracticeController.Phase.ERROR) Color(0xFFFFC107) else Color.White, fontSize = 14.sp) }
+                if (pc.analyzing > 0) Text("분석 중…", color = Color(0xFF00E676), fontSize = 16.sp)
+            }
+            Row(Modifier.align(Alignment.BottomStart).padding(14.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Button(onClick = { pc.setup() }, enabled = pc.phase != PracticeController.Phase.CALIBRATING && pc.mode != null) {
+                    Text(if (pc.phase == PracticeController.Phase.ARMED) "다시 보정" else "준비 완료", fontSize = 16.sp)
+                }
+                OutlinedButton(onClick = { aeLock = !pc.aeLocked; pc.setAeLock(aeLock) }) {
+                    Text(if (pc.aeLocked) "노출 고정됨" else "노출 고정", color = Color.White)
+                }
+            }
+        }
+        ResultPanel(pc.sessions, onOpen, Modifier.width(270.dp).fillMaxHeight())
+    }
+}
+
+@Composable
+private fun ResultPanel(sessions: List<Session>, onOpen: (String) -> Unit, modifier: Modifier) {
+    Column(modifier.background(Color(0xFF14201A)).padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text("이번 연습 ${sessions.size}회", color = Color.White.copy(alpha = 0.7f), fontSize = 13.sp)
+        val s = sessions.firstOrNull()
+        if (s == null) {
+            Text("퍼트하면 결과가 여기에 바로 표시됩니다", color = Color.White, fontSize = 15.sp)
+            return@Column
+        }
+        val p = s.putts.first()
+        @Composable fun big(label: String, value: String, unit: String) {
+            Column {
+                Text(label, color = Color.White.copy(alpha = 0.65f), fontSize = 12.sp)
+                Row(verticalAlignment = Alignment.Bottom) {
+                    Text(value, color = Color.White, fontSize = 30.sp, fontWeight = FontWeight.Bold)
+                    Text(" $unit", color = Color.White.copy(alpha = 0.65f), fontSize = 13.sp, modifier = Modifier.padding(bottom = 4.dp))
+                }
+            }
+        }
+        big("출발 속도", "%.2f".format(p.launchSpeedMps), "m/s")
+        big("출발 방향", (if (p.startDirectionDeg >= 0) "좌 " else "우 ") + "%.1f".format(abs(p.startDirectionDeg)), "°")
+        big("스키드 거리", p.skidDistanceMm?.let { "%.0f".format(it / 10) } ?: "-", "cm")
+        big(if (p.stoppedInView) "총 거리" else "예상 총 거리", p.totalDistanceMm?.let { "%.2f".format(it / 1000) } ?: "-", "m")
+        OutlinedButton(onClick = { onOpen(s.id) }, modifier = Modifier.fillMaxWidth()) { Text("자세히", color = Color.White) }
+        Spacer(Modifier.height(4.dp))
+        sessions.drop(1).take(4).forEachIndexed { i, o ->
+            val q = o.putts.first()
+            Text("${sessions.size - 1 - i}회  %.2f m/s  %.1f°".format(q.launchSpeedMps, q.startDirectionDeg), color = Color.White.copy(alpha = 0.75f), fontSize = 13.sp)
+        }
+    }
+}

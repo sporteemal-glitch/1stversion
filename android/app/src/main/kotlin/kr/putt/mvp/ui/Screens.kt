@@ -94,7 +94,7 @@ private fun Page(title: String, onBack: (() -> Unit)? = null, content: @Composab
 // ---------------------------------------------------------------- home
 
 @Composable
-fun HomeScreen(onCamera: () -> Unit, onImport: (Uri) -> Unit, onHistory: () -> Unit, onSettings: () -> Unit) {
+fun HomeScreen(onCamera: () -> Unit, onManual: () -> Unit, onImport: (Uri) -> Unit, onHistory: () -> Unit, onSettings: () -> Unit) {
     val pick = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { it?.let(onImport) }
     val ctx = LocalContext.current
     val mode = remember { runCatching { HighSpeedModes.best(ctx) }.getOrNull() }
@@ -107,7 +107,7 @@ fun HomeScreen(onCamera: () -> Unit, onImport: (Uri) -> Unit, onHistory: () -> U
         Spacer(Modifier.height(20.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             Button(onClick = onCamera, enabled = mode != null, modifier = Modifier.height(64.dp).weight(1f)) {
-                Text("촬영하고 바로 분석", fontSize = 18.sp)
+                Text("연습 시작 (자동 촬영·분석)", fontSize = 18.sp)
             }
             OutlinedButton(onClick = { pick.launch("video/*") }, modifier = Modifier.height(64.dp).weight(1f)) {
                 Text("슬로우 모션 영상 불러오기", fontSize = 16.sp)
@@ -115,13 +115,14 @@ fun HomeScreen(onCamera: () -> Unit, onImport: (Uri) -> Unit, onHistory: () -> U
         }
         Spacer(Modifier.height(12.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            OutlinedButton(onClick = onManual, enabled = mode != null, modifier = Modifier.weight(1f)) { Text("수동 녹화") }
             OutlinedButton(onClick = onHistory, modifier = Modifier.weight(1f)) { Text("기록") }
             OutlinedButton(onClick = onSettings, modifier = Modifier.weight(1f)) { Text("설정 (마커·줄자 거리)") }
         }
         Spacer(Modifier.height(20.dp))
         Text(
             "준비: 마커 4장(0~3번)을 볼 진행 방향 양옆에 놓고, 폰을 볼 뒤 1 m · 높이 약 1 m 삼각대에 가로로 고정합니다. " +
-                "화면에 마커 4장과 볼이 모두 보여야 합니다.",
+                "연습 시작 → 마커 4장과 볼이 보이면 [준비 완료] → 이후에는 폰을 만지지 않고 퍼트하면 결과가 자동으로 표시됩니다.",
             color = Muted, fontSize = 14.sp,
         )
     }

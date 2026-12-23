@@ -77,6 +77,11 @@ class HighSpeedRecorder(
         private set
     var isRecording = false
         private set
+    /** elapsedRealtime when the current file started. */
+    var startedAtMs = 0L
+        private set
+    /** Rotation stored in the file's metadata (playback only; analysis uses raw frames). */
+    var orientationHint = 0
 
     init {
         // the persistent surface needs one prepared recorder before the camera may use it
@@ -96,7 +101,7 @@ class HighSpeedRecorder(
         r.setVideoSize(mode.size.width, mode.size.height)
         r.setVideoEncoder(MediaRecorder.VideoEncoder.H264)
         r.setInputSurface(recorderSurface)
-        r.setOrientationHint(0)
+        r.setOrientationHint(orientationHint)
         return r
     }
 
@@ -145,8 +150,13 @@ class HighSpeedRecorder(
         val r = newRecorder(f)
         r.prepare()
         r.start()
+        startedAtMs = android.os.SystemClock.elapsedRealtime()
         recorder = r; file = f; isRecording = true
     }
+
+    /** Sensor orientation of this camera (degrees). */
+    fun sensorOrientation(): Int = ctx.getSystemService(CameraManager::class.java)
+        .getCameraCharacteristics(mode.cameraId).get(CameraCharacteristics.SENSOR_ORIENTATION) ?: 90
 
     /** Stops recording and returns the file. */
     fun stop(): File? {

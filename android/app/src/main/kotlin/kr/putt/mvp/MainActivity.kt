@@ -19,6 +19,7 @@ import kr.putt.mvp.ui.AnalyzingScreen
 import kr.putt.mvp.ui.CameraScreen
 import kr.putt.mvp.ui.HistoryScreen
 import kr.putt.mvp.ui.HomeScreen
+import kr.putt.mvp.ui.PracticeScreen
 import kr.putt.mvp.ui.ResultScreen
 import kr.putt.mvp.ui.SettingsScreen
 import org.opencv.android.OpenCVLoader
@@ -26,6 +27,7 @@ import org.opencv.android.OpenCVLoader
 sealed interface Screen {
     data object Home : Screen
     data object Camera : Screen
+    data object Manual : Screen
     data class Analyzing(val uri: Uri, val label: String) : Screen
     data class Result(val sessionId: String) : Screen
     data object History : Screen
@@ -47,11 +49,16 @@ class MainActivity : ComponentActivity() {
                 when (val s = screen) {
                     Screen.Home -> HomeScreen(
                         onCamera = { screen = Screen.Camera },
+                        onManual = { screen = Screen.Manual },
                         onImport = { uri -> screen = Screen.Analyzing(uri, "불러온 영상") },
                         onHistory = { screen = Screen.History },
                         onSettings = { screen = Screen.Settings },
                     )
-                    Screen.Camera -> CameraScreen(
+                    Screen.Camera -> PracticeScreen(
+                        onOpen = { id -> screen = Screen.Result(id) },
+                        onBack = { screen = Screen.Home },
+                    )
+                    Screen.Manual -> CameraScreen(
                         onRecorded = { file -> screen = Screen.Analyzing(Uri.fromFile(file), file.name) },
                         onBack = { screen = Screen.Home },
                     )

@@ -16,6 +16,54 @@ class Analyzer(private val cfg: AnalysisConfig = AnalysisConfig()) {
 
     fun interface Progress { fun update(pass: Int, frame: Int) }
 
+    /** Result of a calibration-only pass; [sampleGray] is one full-resolution grey frame. */
+    class Calibrated(val cal: PlaneCalibration, val counts: Map<Int, Int>, val sampleGray: Mat, val width: Int, val height: Int)
+
+    /**
+     * Calibration from a short clip with the markers in view. Stops as soon as every marker has
+     * [AnalysisConfig.calibEnoughDetections] detections; otherwise uses all it saw.
+     * Throws [AnalysisException] naming the missing markers.
+     */
+    fun calibrate(open: () -> FrameSource): Calibrated {
+        val acc = MarkerAccumulator()
+        val gray = Mat()
+        val sample = Mat()
+        var width = 0; var height = 0
+        open().use { src ->
+            width = src.width; height = src.height
+            var i = 0
+            while (true) {
+                val need = i % cfg.calibSampleEvery == 0
+                i++
+                val f = src.next(decodePixels = need) ?: break
+                val data = f.data ?: continue
+                data.gray(gray); acc.add(gray); gray.copyTo(sample)
+                if (acc.hasAll(cfg.calibEnoughDetections)) break
+            }
+        }
+        val counts = acc.counts()
+        val missing = (0..3).filter { (counts[it] ?: 0) == 0 }
+        if (missing.isNotEmpty()) throw AnalysisException("마커 ${missing.joinToString(", ") { "${it}번" }}이 화면에서 인식되지 않습니다")
+        return Calibrated(PlaneCalibration.fromMarkers(acc.medianCorners(), width, height, cfg), counts, sample, width, height)
+    }
+
+    /** Ball tracking only, with a known calibration (camera and markers have not moved). */
+    fun analyzeWith(c: Calibrated, open: () -> FrameSource, stopAfterFirstPutt: Boolean = true): AnalysisResult {
+        val tr = open().use { src ->
+            val tr = BallTracker(c.cal, src.captureFps, src.width, src.height)
+            var i = 0
+            while (true) {
+                val f = src.next(decodePixels = tr.wantsFrame(i)) ?: break
+                i++
+                f.data?.let { tr.feed(f.index, it) }
+                if (stopAfterFirstPutt && tr.hasCompletedPutt(c.cal)) break
+            }
+            tr
+        }
+        val putts = tr.finish().mapNotNull { Metrics.compute(it, c.cal) }.filter { it.trackedDistanceMm >= 150 }
+        return AnalysisResult(putts, c.counts, c.cal.cameraHeightMm, c.cal.scaleFromTape, if (putts.isEmpty()) "퍼트를 찾지 못했습니다" else null)
+    }
+
     fun analyze(open: () -> FrameSource, progress: Progress? = null): AnalysisResult {
         val acc = MarkerAccumulator()
         val gray = Mat()
@@ -159,6 +207,15 @@ class BallTracker(private val cal: PlaneCalibration, private val fps: Double, pr
                     tracks.add(track); toSearch()
                 }
             }
+        }
+    }
+
+    /** A finished track that already qualifies as a putt (>= 150 mm). */
+    fun hasCompletedPutt(c: PlaneCalibration): Boolean = tracks.any { tr ->
+        tr.size >= 10 && run {
+            val a = c.pixelToPlane(tr.first().second[0], tr.first().second[1])
+            val b = c.pixelToPlane(tr.last().second[0], tr.last().second[1])
+            hypot(a[0] - b[0], a[1] - b[1]) >= 150
         }
     }
 
