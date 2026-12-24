@@ -19,14 +19,17 @@ data class Session(
     val scaleFromTape: Double?,
     val putts: List<PuttResult>,
     val analysisSec: Double? = null,
+    /** Roll deceleration used for the distance prediction: median of the recent putts on this setup. */
+    val rollDecelRef: Double? = null,
+    val rollDecelRefN: Int = 0,
 )
 
 object Store {
     private fun dir(ctx: Context) = File(ctx.filesDir, "results").apply { mkdirs() }
     fun videoDir(ctx: Context): File = File(ctx.getExternalFilesDir(null) ?: ctx.filesDir, "videos").apply { mkdirs() }
 
-    fun save(ctx: Context, video: String, r: AnalysisResult, analysisSec: Double? = null): Session {
-        val s = Session(System.currentTimeMillis().toString(), System.currentTimeMillis(), video, r.cameraHeightMm, r.scaleFromTape, r.putts, analysisSec)
+    fun save(ctx: Context, video: String, r: AnalysisResult, analysisSec: Double? = null, decelRef: Double? = null, decelN: Int = 0): Session {
+        val s = Session(System.currentTimeMillis().toString(), System.currentTimeMillis(), video, r.cameraHeightMm, r.scaleFromTape, r.putts, analysisSec, decelRef, decelN)
         File(dir(ctx), "${s.id}.json").writeText(toJson(s).toString())
         return s
     }
@@ -45,6 +48,7 @@ object Store {
         put("id", s.id); put("timeMs", s.timeMs); put("video", s.video)
         put("cameraHeightMm", s.cameraHeightMm ?: JSONObject.NULL); put("scaleFromTape", s.scaleFromTape ?: JSONObject.NULL)
         put("analysisSec", s.analysisSec ?: JSONObject.NULL)
+        put("rollDecelRef", s.rollDecelRef ?: JSONObject.NULL); put("rollDecelRefN", s.rollDecelRefN)
         put("putts", JSONArray().apply {
             s.putts.forEach { p ->
                 put(JSONObject().apply {
@@ -78,7 +82,26 @@ object Store {
                 p.optJSONArray("profile")?.let { pr -> (0 until pr.length()).map { j -> val a = pr.getJSONArray(j); doubleArrayOf(a.getDouble(0), a.getDouble(1)) } }.orEmpty(),
             )
         }
-        return Session(o.getString("id"), o.getLong("timeMs"), o.getString("video"), d(o, "cameraHeightMm"), d(o, "scaleFromTape"), putts, if (o.has("analysisSec")) d(o, "analysisSec") else null)
+        return Session(o.getString("id"), o.getLong("timeMs"), o.getString("video"), d(o, "cameraHeightMm"), d(o, "scaleFromTape"), putts, if (o.has("analysisSec")) d(o, "analysisSec") else null,
+            if (o.has("rollDecelRef")) d(o, "rollDecelRef") else null, o.optInt("rollDecelRefN", 0))
+    }
+}
+
+/** Roll decelerations of the recent putts on the current setup (cleared when the mat is calibrated again). */
+object DecelHistory {
+    private const val P = "decel"
+    fun clear(ctx: Context) = ctx.getSharedPreferences(P, Context.MODE_PRIVATE).edit().clear().apply()
+    private fun list(ctx: Context) = ctx.getSharedPreferences(P, Context.MODE_PRIVATE).getString("v", "")!!.split(",").mapNotNull { it.toDoubleOrNull() }
+    fun add(ctx: Context, a: Double) {
+        val v = (list(ctx) + a).takeLast(5)
+        ctx.getSharedPreferences(P, Context.MODE_PRIVATE).edit().putString("v", v.joinToString(",")).apply()
+    }
+    /** Median of the last up to 5 values, once there are 3. */
+    fun median(ctx: Context): Pair<Double, Int>? {
+        val v = list(ctx).sorted()
+        if (v.size < 3) return null
+        val m = if (v.size % 2 == 1) v[v.size / 2] else (v[v.size / 2 - 1] + v[v.size / 2]) / 2
+        return m to v.size
     }
 }
 

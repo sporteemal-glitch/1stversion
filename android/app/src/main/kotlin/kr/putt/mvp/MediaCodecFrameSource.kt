@@ -32,6 +32,9 @@ class MediaCodecFrameSource(ctx: Context, uri: Uri, private val startSec: Double
     private var inputDone = false
     private var outputDone = false
     private var tsFpsVal = 30.0
+    /** Frames missing from the file (recorder drops), from the timestamp gaps. */
+    var droppedFrames = 0
+        private set
     private var firstPtsUs = 0L
     private var heldIndex = -1
     private var heldImage: Image? = null
@@ -49,18 +52,25 @@ class MediaCodecFrameSource(ctx: Context, uri: Uri, private val startSec: Double
         require(track >= 0) { "영상 트랙이 없습니다" }
         // average timestamp rate (no decoding)
         extractor.selectTrack(track)
-        var n = 0; var first = -1L; var last = -1L
+        // nominal frame interval = median timestamp step; the whole-file average is wrong when the
+        // recorder drops frames (a 4-frame drop every ~0.4 s made speeds 3.9 % too high)
+        val ts = ArrayList<Long>(8192)
         while (true) {
-            val ts = extractor.sampleTime
-            if (ts < 0) break
-            if (first < 0) first = ts
-            last = ts; n++
+            val t = extractor.sampleTime
+            if (t < 0) break
+            ts.add(t)
             extractor.advance()
         }
         extractor.seekTo(0, MediaExtractor.SEEK_TO_CLOSEST_SYNC)
+        ts.sort()
+        val n = ts.size
+        val first = ts.firstOrNull() ?: 0L
         frameCount = n
-        val tsFps = if (n > 1 && last > first) (n - 1) * 1e6 / (last - first) else 30.0
+        val steps = (1 until n).map { ts[it] - ts[it - 1] }.filter { it > 0 }.sorted()
+        val dtUs = steps.getOrNull(steps.size / 2)?.toDouble()
+        val tsFps = if (dtUs != null && dtUs > 0) 1e6 / dtUs else 30.0
         tsFpsVal = tsFps
+        droppedFrames = if (dtUs != null && n > 1) maxOf(0, Math.round((ts.last() - first) / dtUs).toInt() + 1 - n) else 0
         firstPtsUs = maxOf(first, 0L)
         if (startSec > 0) extractor.seekTo(firstPtsUs + (startSec * 1e6).toLong(), MediaExtractor.SEEK_TO_PREVIOUS_SYNC)
         val tagFps = runCatching {

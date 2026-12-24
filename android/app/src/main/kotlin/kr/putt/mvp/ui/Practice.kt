@@ -1,6 +1,7 @@
 package kr.putt.mvp.ui
 
 import kr.putt.mvp.TestLog
+import kr.putt.analysis.Metrics
 
 import android.app.Activity
 import android.content.Context
@@ -399,6 +400,7 @@ class PracticeController(private val ctx: Context, private val scope: CoroutineS
         val r = recorder ?: return
         calibrated = c
         diagSaved = false; noBallSince = SystemClock.elapsedRealtime()
+        kr.putt.mvp.DecelHistory.clear(ctx)
         TestLog.event(ctx, "arm") {
             put("info", TestLog.appInfo(ctx))
             put("cameraHeightMm", c.cal.cameraHeightMm); put("width", c.width); put("height", c.height)
@@ -496,12 +498,13 @@ class PracticeController(private val ctx: Context, private val scope: CoroutineS
                 val t0 = SystemClock.elapsedRealtime()
                 val off = (startMs - fileStart) / 1000.0
                 var frames = 0
+                var dropped = 0
                 val res = withContext(anaCtx) {
                     val a = Analyzer(Settings.load(ctx))
                     val uri = Uri.fromFile(f)
                     // single pass over [start - 0.25 s, start + 1.3 s]; seek lands on the sync frame before
                     val from = max(0.0, off - 1.0)
-                    val rr = a.analyzeWith(c, { MediaCodecFrameSource(ctx, uri, from) }, startPx = startPx,
+                    val rr = a.analyzeWith(c, { MediaCodecFrameSource(ctx, uri, from).also { dropped = it.droppedFrames } }, startPx = startPx,
                         skipSec = max(0.0, off - preSec - from), maxSec = off - from + lenSec)
                     frames = a.lastFrames
                     rr
@@ -511,7 +514,7 @@ class PracticeController(private val ctx: Context, private val scope: CoroutineS
                 val ok = res.putts.isNotEmpty() && res.putts.first().launchSpeedMps >= 0.25
                 val clip = withContext(Dispatchers.IO) { TestLog.keepClip(ctx, f, if (ok) "ok" else "fail") }
                 TestLog.event(ctx, "analysis") {
-                    put("ok", ok); put("clip", clip); put("sec", sec); put("frames", frames); put("offSec", off)
+                    put("ok", ok); put("clip", clip); put("sec", sec); put("frames", frames); put("droppedInFile", dropped); put("offSec", off)
                     put("preSec", preSec); put("lenSec", lenSec); startPx?.let { put("startVideo", org.json.JSONArray(it.toList())) }
                     res.message?.let { put("msg", it) }
                     put("putts", org.json.JSONArray().apply { res.putts.forEach { p -> put(org.json.JSONObject().apply {
@@ -522,7 +525,12 @@ class PracticeController(private val ctx: Context, private val scope: CoroutineS
                     }) } })
                 }
                 if (ok) {
-                    sessions.add(0, Store.save(ctx, f.name, res, sec))
+                    // distance prediction from the median roll deceleration of the recent putts
+                    val p0 = res.putts.first()
+                    if (!p0.stoppedInView) p0.rollDecelMps2?.takeIf { it > 0.05 }?.let { kr.putt.mvp.DecelHistory.add(ctx, it) }
+                    val med = kr.putt.mvp.DecelHistory.median(ctx)
+                    val res2 = if (med == null) res else res.copy(putts = res.putts.mapIndexed { i, q -> if (i == 0) q.copy(totalDistanceMm = Metrics.totalWith(q, med.first) ?: q.totalDistanceMm) else q })
+                    sessions.add(0, Store.save(ctx, f.name, res2, sec, med?.first, med?.second ?: 0))
                     message = "저장됨 · 분석 ${"%.1f".format(sec)}초 (${frames}프레임)"
                 } else {
                     val saved = withContext(anaCtx) { saveClip(f) }
@@ -716,12 +724,13 @@ private fun ResultPanel(sessions: List<Session>, onOpen: (String) -> Unit, modif
         }
         val ctx = LocalContext.current
         val hole = Settings.holeMm(ctx)
-        val entry = kr.putt.analysis.Metrics.speedAt(p, hole)
+        val entry = kr.putt.analysis.Metrics.speedAt(p, hole, s.rollDecelRef ?: p.rollDecelMps2)
         big("임팩트 볼 스피드", "%.2f".format(p.launchSpeedMps), "m/s")
         big("출발 방향", (if (p.startDirectionDeg >= 0) "좌 " else "우 ") + "%.1f".format(abs(p.startDirectionDeg)), "°")
         big("트루 롤 시작", p.skidDistanceMm?.let { "%.0f".format(it / 10) } ?: "-", "cm")
         big("엔트리 스피드 (홀 ${"%.1f".format(hole / 1000)} m)", entry?.let { if (it <= 0.0) "홀 전 정지" else "%.2f".format(it) } ?: "-", if (entry != null && entry > 0) "m/s" else "")
         big(if (p.stoppedInView) "총 거리" else "예상 총 거리", p.totalDistanceMm?.let { "%.2f".format(it / 1000) } ?: "-", "m")
+        if (s.rollDecelRef != null) Text("거리 예측: 최근 ${s.rollDecelRefN}회 구름 감속 중앙값 ${"%.3f".format(s.rollDecelRef)} m/s²", color = Color.White.copy(alpha = 0.55f), fontSize = 11.sp)
         ActualDistance(s.id, p, dark = true)
         OutlinedButton(colors = darkButton(), border = BorderStroke(1.dp, Color.White.copy(alpha = 0.8f)), onClick = { onOpen(s.id) }, modifier = Modifier.fillMaxWidth()) { Text("자세히", color = Color.White) }
         Spacer(Modifier.height(4.dp))

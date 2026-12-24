@@ -26,6 +26,11 @@ class FfmpegFrameSource(path: String, private val startFrame: Int = 0, maxFrames
     private val buf: ByteArray
     private val mat: Mat
     private var idx = startFrame
+    private val pts: List<Double>
+    private val dt: Double
+    private var pi = 0
+    var droppedFrames = 0
+        private set
 
     init {
         val probe = ProcessBuilder("ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries",
@@ -36,9 +41,18 @@ class FfmpegFrameSource(path: String, private val startFrame: Int = 0, maxFrames
         val cap = tag("com.android.capture.fps")?.toDoubleOrNull()
         val rf = tag("r_frame_rate")!!.split("/").let { it[0].toDouble() / it[1].toDouble() }
         captureFps = cap ?: rf
-        val ss = if (startFrame > 0) listOf("-ss", "%.4f".format(startFrame / rf)) else emptyList()
+        // real frame timestamps (no duplication of dropped frames), as the app decoder sees them
+        pts = ProcessBuilder("ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries", "packet=pts_time", "-of", "csv=p=0", path)
+            .redirectErrorStream(true).start().inputStream.bufferedReader().readLines().mapNotNull { it.trim().trimEnd(',').toDoubleOrNull() }.sorted()
+        val steps = (1 until pts.size).map { pts[it] - pts[it - 1] }.filter { it > 0 }.sorted()
+        dt = steps.getOrNull(steps.size / 2) ?: (1 / rf)
+        val ssSec = startFrame / rf
+        val first = pts.firstOrNull() ?: 0.0
+        pi = pts.indexOfFirst { it - first >= ssSec - dt / 2 }.coerceAtLeast(0)
+        droppedFrames = if (pts.size > 1) maxOf(0, Math.round((pts.last() - first) / dt).toInt() + 1 - pts.size) else 0
+        val ss = if (startFrame > 0) listOf("-ss", "%.4f".format(first + ssSec)) else emptyList()
         val lim = if (maxFrames != null) listOf("-frames:v", "$maxFrames") else emptyList()
-        proc = ProcessBuilder(listOf("ffmpeg", "-v", "error") + ss + listOf("-i", path) + lim + listOf("-f", "rawvideo", "-pix_fmt", "bgr24", "-"))
+        proc = ProcessBuilder(listOf("ffmpeg", "-v", "error") + ss + listOf("-i", path) + lim + listOf("-fps_mode", "passthrough", "-f", "rawvideo", "-pix_fmt", "bgr24", "-"))
             .redirectError(ProcessBuilder.Redirect.DISCARD).start()
         inp = DataInputStream(proc.inputStream.buffered(1 shl 22))
         buf = ByteArray(width * height * 3)
@@ -53,7 +67,9 @@ class FfmpegFrameSource(path: String, private val startFrame: Int = 0, maxFrames
     override fun next(decodePixels: Boolean): Frame? {
         try { inp.readFully(buf) } catch (e: java.io.EOFException) { return null }
         if (decodePixels) mat.put(0, 0, buf)
-        val f = Frame(idx, idx / captureFps, if (decodePixels) data else null); idx++; return f
+        idx = if (pi < pts.size) Math.round((pts[pi] - pts[0]) / dt).toInt() else idx + 1
+        pi++
+        val f = Frame(idx, idx / captureFps, if (decodePixels) data else null); return f
     }
 
     override fun close() { proc.destroy() }

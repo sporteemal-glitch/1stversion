@@ -334,7 +334,8 @@ fun ResultScreen(sessionId: String, onAgain: () -> Unit, onHome: () -> Unit) {
 private fun MetricsBlock(p: PuttResult, s: Session) {
     val ctx = LocalContext.current
     val hole = remember { Settings.holeMm(ctx) }
-    val entry = remember(p) { kr.putt.analysis.Metrics.speedAt(p, hole) }
+    val aRef = s.rollDecelRef ?: p.rollDecelMps2
+    val entry = remember(p) { kr.putt.analysis.Metrics.speedAt(p, hole, aRef) }
     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         Metric("임팩트 볼 스피드", f2(p.launchSpeedMps), "m/s · ${"%.2f".format(p.launchSpeedMps * 2.23694)} mph", Modifier.weight(1f))
         Metric("출발 방향", (if (p.startDirectionDeg >= 0) "좌 " else "우 ") + "%.1f".format(kotlin.math.abs(p.startDirectionDeg)), "°", Modifier.weight(1f))
@@ -349,12 +350,12 @@ private fun MetricsBlock(p: PuttResult, s: Session) {
     }
     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         Metric(if (p.stoppedInView) "총 이동 거리" else "예상 총 거리", p.totalDistanceMm?.let { "%.2f".format(it / 1000) } ?: "-", "m", Modifier.weight(1f))
-        val stimp = p.rollDecelMps2?.takeIf { it > 0.05 }?.let { 1.83 * 1.83 / (2 * it) * 3.281 }
+        val stimp = aRef?.takeIf { it > 0.05 }?.let { 1.83 * 1.83 / (2 * it) * 3.281 }
         Metric("그린 스피드(추정)", f1(stimp), "ft", Modifier.weight(1f))
     }
     ActualDistance(s.id, p)
     Text(
-        "구름 감속 ${f2(p.rollDecelMps2)} m/s² · 화면 추적 ${"%.2f".format(p.trackedDistanceMm / 1000)} m · 볼 ${"%.0f".format(p.ballPx)} px · 맞춤 오차 ${"%.1f".format(p.fitRmsMm)} mm" +
+        "구름 감속 ${f2(p.rollDecelMps2)} m/s²" + (s.rollDecelRef?.let { " (거리 예측: 최근 ${s.rollDecelRefN}회 중앙값 ${"%.3f".format(it)})" } ?: "") + " · 화면 추적 ${"%.2f".format(p.trackedDistanceMm / 1000)} m · 볼 ${"%.0f".format(p.ballPx)} px · 맞춤 오차 ${"%.1f".format(p.fitRmsMm)} mm" +
             (s.scaleFromTape?.let { " · 줄자 보정 ×${"%.3f".format(it)}" } ?: " · 줄자 보정 없음") +
             (s.analysisSec?.let { " · 분석 ${"%.1f".format(it)}초" } ?: ""),
         color = Muted, fontSize = 12.sp,

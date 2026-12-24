@@ -129,7 +129,15 @@ object Metrics {
      * tracked part, beyond it from the roll deceleration (v^2 = v_end^2 - 2 a (d - d_end)).
      * 0 if the ball stops before [dMm]; null if there is not enough data.
      */
-    fun speedAt(p: PuttResult, dMm: Double): Double? {
+    /** Total distance (mm) with roll deceleration [a] (m/s^2) beyond the tracked part. */
+    fun totalWith(p: PuttResult, a: Double?): Double? {
+        if (p.stoppedInView) return p.trackedDistanceMm
+        val vEnd = p.speedProfile.lastOrNull()?.get(1) ?: return null
+        if (a == null || a <= 0.05) return null
+        return p.trackedDistanceMm + vEnd * vEnd / (2 * a * 1000)
+    }
+
+    fun speedAt(p: PuttResult, dMm: Double, aRoll: Double? = p.rollDecelMps2): Double? {
         val prof = p.speedProfile
         if (prof.isEmpty()) return null
         if (dMm <= prof.last()[0]) {
@@ -138,9 +146,9 @@ object Metrics {
             val a = prof[i - 1]; val b = prof[i]
             return (a[1] + (b[1] - a[1]) * (dMm - a[0]) / (b[0] - a[0])) / 1000
         }
-        val total = p.totalDistanceMm ?: return null
+        val a = aRoll?.takeIf { it > 0.05 } ?: return null
+        val total = totalWith(p, a) ?: return null
         if (dMm >= total) return 0.0
-        val a = p.rollDecelMps2?.takeIf { it > 0.05 } ?: return null
         val vEnd = prof.last()[1] / 1000
         val v2 = vEnd * vEnd - 2 * a * (dMm - prof.last()[0]) / 1000
         return if (v2 > 0) kotlin.math.sqrt(v2) else 0.0
