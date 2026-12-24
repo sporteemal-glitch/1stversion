@@ -32,6 +32,16 @@ class PreviewMapping private constructor(
     fun toPreview(u: Double, v: Double): DoubleArray = doubleArrayOf(a[0] * u + a[1] * v + a[2], a[3] * u + a[4] * v + a[5])
     fun toVideo(x: Double, y: Double): DoubleArray = doubleArrayOf(inv[0] * x + inv[1] * y + inv[2], inv[3] * x + inv[4] * y + inv[5])
 
+    /**
+     * True if the preview bitmap stretches the picture unevenly (e.g. a rotated frame squeezed into a
+     * landscape bitmap): balls would look like flat ellipses. The bitmap should then be taken with
+     * its width and height swapped.
+     */
+    val uneven: Boolean get() {
+        val sx = kotlin.math.hypot(a[0], a[3]); val sy = kotlin.math.hypot(a[1], a[4])
+        return kotlin.math.abs(kotlin.math.ln(sx / sy)) > 0.4
+    }
+
     /** Video-pixel length -> preview-pixel length (geometric mean of the two axes). */
     fun scale(): Double = kotlin.math.sqrt(kotlin.math.abs(a[0] * a[4] - a[1] * a[3]))
 
@@ -279,7 +289,7 @@ class PreviewMonitor(c: Analyzer.Calibrated, private val map: PreviewMapping) {
             val pp = cal.pixelToPlane(vp[0], vp[1])
             val dExp = cal.ballPxDiameter(pp[0], pp[1]) * map.scale()
             val expArea = PI * dExp * dExp / 4
-            if (area < 0.25 * expArea || area > 3.0 * expArea) continue
+            if (area < 0.45 * expArea || area > 2.0 * expArea) continue
             if (cal.distanceToNearestMarker(pp[0], pp[1]) < cal.exclusionMm * cal.scale) continue
             val d = hypot(u - c[0], v - c[1])
             if (d <= rad && d < bestD) { bestD = d; best = doubleArrayOf(u, v) }

@@ -122,7 +122,23 @@ class PracticeController(private val ctx: Context, private val scope: CoroutineS
     private var calibrated: Analyzer.Calibrated? = null
     private var monitor: PreviewMonitor? = null
     private var loop: Job? = null
-    private val bmp = Bitmap.createBitmap(PW, PH, Bitmap.Config.ARGB_8888)
+    /** Preview bitmap; its shape follows the picture so that the ball stays round in it. */
+    private var bmp = Bitmap.createBitmap(PW, PH, Bitmap.Config.ARGB_8888)
+    var bmpW by mutableIntStateOf(PW)
+    var bmpH by mutableIntStateOf(PH)
+
+    /** Preview <-> video mapping from the grey video frame [g]; swaps the bitmap shape if needed. */
+    private suspend fun matchPreview(g: Mat): PreviewMapping? {
+        repeat(2) {
+            val pv = grabPreview() ?: return null
+            val pg = Mat(); Utils.bitmapToMat(pv, pg); Imgproc.cvtColor(pg, pg, Imgproc.COLOR_RGBA2GRAY)
+            val map = withContext(anaCtx) { PreviewMapping.find(g, pg) }
+            if (!map.uneven || it == 1) return map
+            val nw = bmpH; val nh = bmpW
+            bmp = Bitmap.createBitmap(nw, nh, Bitmap.Config.ARGB_8888); bmpW = nw; bmpH = nh
+        }
+        return null
+    }
     private val rgba = Mat()
     private val previewBgr = Mat()
     @Volatile private var busy = false
@@ -175,7 +191,7 @@ class PracticeController(private val ctx: Context, private val scope: CoroutineS
 
     /** Preview-bitmap pixels -> view pixels of a view of size (w, h). */
     fun bitmapToView(x: Double, y: Double, w: Float, h: Float): Offset {
-        val p = floatArrayOf((x * w / PW).toFloat(), (y * h / PH).toFloat())
+        val p = floatArrayOf((x * w / bmpW).toFloat(), (y * h / bmpH).toFloat())
         viewMatrix.mapPoints(p)
         return Offset(p[0], p[1])
     }
@@ -183,14 +199,12 @@ class PracticeController(private val ctx: Context, private val scope: CoroutineS
     fun viewToBitmap(x: Float, y: Float, w: Float, h: Float): DoubleArray {
         val inv = Matrix(); viewMatrix.invert(inv)
         val p = floatArrayOf(x, y); inv.mapPoints(p)
-        return doubleArrayOf(p[0].toDouble() * PW / w, p[1].toDouble() * PH / h)
+        return doubleArrayOf(p[0].toDouble() * bmpW / w, p[1].toDouble() * bmpH / h)
     }
 
     private suspend fun remap() {
         val g = calibrated?.sampleGray ?: tapFrame?.first ?: return
-        val pv = grabPreview() ?: return
-        val pg = Mat(); Utils.bitmapToMat(pv, pg); Imgproc.cvtColor(pg, pg, Imgproc.COLOR_RGBA2GRAY)
-        val map = withContext(anaCtx) { PreviewMapping.find(g, pg) }
+        val map = matchPreview(g) ?: return
         if (map.score < 0.4) { message = "화면 회전 후 영상 맞추기 실패 · [다시 보정]을 누르세요"; return }
         if (phase == Phase.TAPPING) {
             tapMap = map
@@ -221,12 +235,10 @@ class PracticeController(private val ctx: Context, private val scope: CoroutineS
                 withContext(recCtx) { r.start() }
                 delay(1500)
                 val f = withContext(recCtx) { r.stop() } ?: throw IllegalStateException("보정 영상 저장 실패")
-                val pv = grabPreview() ?: throw IllegalStateException("미리보기 화면을 읽지 못했습니다")
-                val pg = Mat(); Utils.bitmapToMat(pv, pg); Imgproc.cvtColor(pg, pg, Imgproc.COLOR_RGBA2GRAY)
                 if (mat) {
                     val fr = withContext(anaCtx) { Analyzer(Settings.load(ctx)).sampleFrame({ MediaCodecFrameSource(ctx, Uri.fromFile(f)) }) }
                     f.delete()
-                    val map = withContext(anaCtx) { PreviewMapping.find(fr.first, pg) }
+                    val map = (matchPreview(fr.first) ?: throw IllegalStateException("미리보기 화면을 읽지 못했습니다"))
                     if (map.score < 0.4) throw IllegalStateException("미리보기와 녹화 영상을 맞추지 못했습니다 (일치도 ${"%.2f".format(map.score)})")
                     tapFrame = fr; tapMap = map
                     tapVideo.clear(); taps.clear(); quads = emptyList(); quadIdx = 0
@@ -242,7 +254,7 @@ class PracticeController(private val ctx: Context, private val scope: CoroutineS
                 }
                 val c = withContext(anaCtx) { Analyzer(Settings.load(ctx)).calibrate { MediaCodecFrameSource(ctx, Uri.fromFile(f)) } }
                 f.delete()
-                val map = withContext(anaCtx) { PreviewMapping.find(c.sampleGray, pg) }
+                val map = (matchPreview(c.sampleGray) ?: throw IllegalStateException("미리보기 화면을 읽지 못했습니다"))
                 if (map.score < 0.4) throw IllegalStateException("미리보기와 녹화 영상을 맞추지 못했습니다 (일치도 ${"%.2f".format(map.score)})")
                 arm(c, map)
             } catch (e: Exception) {
@@ -424,9 +436,11 @@ class PracticeController(private val ctx: Context, private val scope: CoroutineS
                     rr
                 }
                 val sec = (SystemClock.elapsedRealtime() - t0) / 1000.0
-                if (res.putts.isNotEmpty()) {
+                // a real putt leaves at > 0.25 m/s and is followed for at least 15 cm
+                val ok = res.putts.isNotEmpty() && res.putts.first().launchSpeedMps >= 0.25
+                if (ok) {
                     sessions.add(0, Store.save(ctx, f.name, res, sec))
-                    message = "저장됨 · 분析 ${"%.1f".format(sec)}초"
+                    message = "저장됨 · 분석 ${"%.1f".format(sec)}초"
                 } else {
                     val saved = withContext(anaCtx) { saveClip(f) }
                     message = "퍼트를 인식하지 못했습니다 (볼을 다시 놓고 퍼트하세요)" + (saved?.let { " · 영상 저장: $it" } ?: "")
