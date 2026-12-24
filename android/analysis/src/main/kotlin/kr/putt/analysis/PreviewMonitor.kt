@@ -38,8 +38,16 @@ class PreviewMapping private constructor(
     companion object {
         private const val NONE = -1
 
-        fun find(videoGray: Mat, previewGray: Mat): PreviewMapping =
-            byFeatures(videoGray, previewGray) ?: byWholeFrame(videoGray, previewGray)
+        /**
+         * The preview bitmap (TextureView.getBitmap) is the whole camera frame, rotated by a multiple of
+         * 90° and stretched to the bitmap size (the view's own transform is not applied), so the
+         * whole-frame comparison is exact; features are only a fallback.
+         */
+        fun find(videoGray: Mat, previewGray: Mat): PreviewMapping {
+            val w = byWholeFrame(videoGray, previewGray)
+            if (w.score >= 0.5) return w
+            return byFeatures(videoGray, previewGray)?.takeIf { it.score > w.score } ?: w
+        }
 
         private fun byFeatures(videoGray: Mat, previewGray: Mat): PreviewMapping? = runCatching {
             val sv = 960.0 / videoGray.cols()

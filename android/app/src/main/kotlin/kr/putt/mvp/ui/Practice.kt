@@ -150,7 +150,10 @@ class PracticeController(private val ctx: Context, private val scope: CoroutineS
 
     private fun configureTransform(tv: TextureView, bw: Int, bh: Int) {
         val so = recorder?.sensorOrientation() ?: 90
-        tv.post { applyPreviewTransform(tv, bw, bh, so, (displayRotationDegrees(ctx) + PreviewRotation.get(ctx)) % 360) }
+        tv.post {
+            applyPreviewTransform(tv, bw, bh, so, (displayRotationDegrees(ctx) + PreviewRotation.get(ctx)) % 360)
+            viewMatrix = Matrix(tv.getTransform(null))
+        }
     }
 
     /** Rotate the preview 90° more (only the picture on screen; recording and analysis are unchanged). */
@@ -163,6 +166,25 @@ class PracticeController(private val ctx: Context, private val scope: CoroutineS
     }
 
     private var remapJob: Job? = null
+
+    /**
+     * The TextureView's transform. getBitmap() returns the picture without it, so points found on
+     * the bitmap are drawn (and taps read back) through it.
+     */
+    var viewMatrix by mutableStateOf(Matrix())
+
+    /** Preview-bitmap pixels -> view pixels of a view of size (w, h). */
+    fun bitmapToView(x: Double, y: Double, w: Float, h: Float): Offset {
+        val p = floatArrayOf((x * w / PW).toFloat(), (y * h / PH).toFloat())
+        viewMatrix.mapPoints(p)
+        return Offset(p[0], p[1])
+    }
+
+    fun viewToBitmap(x: Float, y: Float, w: Float, h: Float): DoubleArray {
+        val inv = Matrix(); viewMatrix.invert(inv)
+        val p = floatArrayOf(x, y); inv.mapPoints(p)
+        return doubleArrayOf(p[0].toDouble() * PW / w, p[1].toDouble() * PH / h)
+    }
 
     private suspend fun remap() {
         val g = calibrated?.sampleGray ?: tapFrame?.first ?: return
@@ -474,26 +496,26 @@ fun PracticeScreen(onOpen: (String) -> Unit, onBack: () -> Unit) {
                 // ball / search area overlay (preview bitmap pixels scaled to the view)
                 Canvas(Modifier.fillMaxSize()) {
                     val ov = pc.overlay ?: return@Canvas
-                    val sx = size.width / PracticeController.PW; val sy = size.height / PracticeController.PH
                     val (ball, search, d) = ov
-                    drawCircle(Color.White.copy(alpha = 0.35f), (6 * d * sx).toFloat(), Offset((search[0] * sx).toFloat(), (search[1] * sy).toFloat()), style = Stroke(2f))
-                    ball?.let { drawCircle(Color(0xFF00E676), (d * sx).toFloat().coerceAtLeast(8f), Offset((it[0] * sx).toFloat(), (it[1] * sy).toFloat()), style = Stroke(4f)) }
+                    // ball size on screen: length of a bitmap segment of length d after the view transform
+                    fun r(p: DoubleArray, k: Double): Float = (pc.bitmapToView(p[0] + k * d, p[1], size.width, size.height) - pc.bitmapToView(p[0], p[1], size.width, size.height)).getDistance()
+                    drawCircle(Color.White.copy(alpha = 0.35f), r(search, 6.0), pc.bitmapToView(search[0], search[1], size.width, size.height), style = Stroke(2f))
+                    ball?.let { drawCircle(Color(0xFF00E676), r(it, 1.0).coerceAtLeast(8f), pc.bitmapToView(it[0], it[1], size.width, size.height), style = Stroke(4f)) }
                 }
                 if (pc.phase == PracticeController.Phase.TAPPING) {
                     val paint = remember { android.graphics.Paint().apply { color = android.graphics.Color.WHITE; textSize = 44f; isFakeBoldText = true; setShadowLayer(6f, 0f, 0f, android.graphics.Color.BLACK) } }
                     Canvas(Modifier.fillMaxSize().pointerInput(Unit) {
-                        detectTapGestures { o -> pc.tap(o.x.toDouble() * PracticeController.PW / size.width, o.y.toDouble() * PracticeController.PH / size.height) }
+                        detectTapGestures { o -> val b = pc.viewToBitmap(o.x, o.y, size.width.toFloat(), size.height.toFloat()); pc.tap(b[0], b[1]) }
                     }) {
-                        val sx = size.width / PracticeController.PW; val sy = size.height / PracticeController.PH
                         pc.taps.forEachIndexed { i, p ->
-                            val c = Offset((p[0] * sx).toFloat(), (p[1] * sy).toFloat())
+                            val c = pc.bitmapToView(p[0], p[1], size.width, size.height)
                             drawCircle(Color(0xFFFF3D00), 22f, c, style = Stroke(4f))
                             drawLine(Color(0xFFFF3D00), c - Offset(30f, 0f), c + Offset(30f, 0f), 2f)
                             drawLine(Color(0xFFFF3D00), c - Offset(0f, 30f), c + Offset(0f, 30f), 2f)
                             drawContext.canvas.nativeCanvas.drawText("$i", c.x + 26f, c.y - 26f, paint)
                         }
                         if (pc.taps.size == 4) {
-                            val o = listOf(0, 1, 2, 3, 0).map { pc.taps[it] }.map { Offset((it[0] * sx).toFloat(), (it[1] * sy).toFloat()) }
+                            val o = listOf(0, 1, 2, 3, 0).map { pc.taps[it] }.map { pc.bitmapToView(it[0], it[1], size.width, size.height) }
                             for (k in 0 until 4) drawLine(Color(0xFFFFC107), o[k], o[k + 1], 3f)
                             // target direction arrow: rear-edge midpoint -> front-edge midpoint
                             val r = (o[0] + o[3]) / 2f; val f = (o[1] + o[2]) / 2f
