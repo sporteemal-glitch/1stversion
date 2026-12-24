@@ -1,5 +1,7 @@
 package kr.putt.mvp.ui
 
+import kr.putt.mvp.TestLog
+
 import android.app.Activity
 import android.content.Context
 import android.content.pm.ActivityInfo
@@ -103,7 +105,10 @@ class PracticeController(private val ctx: Context, private val scope: CoroutineS
 
     val mode = HighSpeedModes.best(ctx)
     var phase by mutableStateOf(Phase.PREVIEW)
-    var message by mutableStateOf<String?>(null)
+    private var messageState by mutableStateOf<String?>(null)
+    var message: String?
+        get() = messageState
+        set(v) { if (v != messageState && v != null) TestLog.event(ctx, "message") { put("text", v) }; messageState = v }
     var monitorState by mutableStateOf(PreviewMonitor.State.WAIT_BALL)
     var analyzing by mutableIntStateOf(0)
     var overlay by mutableStateOf<Triple<DoubleArray?, DoubleArray, Double>?>(null) // ball, search, diameter (preview px)
@@ -186,6 +191,7 @@ class PracticeController(private val ctx: Context, private val scope: CoroutineS
     var diagText by mutableStateOf("")
     private var noBallSince = 0L
     private var diagSaved = false
+    private var lastDiagLog = 0L
 
     /**
      * The TextureView's transform. getBitmap() returns the picture without it, so points found on
@@ -393,6 +399,13 @@ class PracticeController(private val ctx: Context, private val scope: CoroutineS
         val r = recorder ?: return
         calibrated = c
         diagSaved = false; noBallSince = SystemClock.elapsedRealtime()
+        TestLog.event(ctx, "arm") {
+            put("info", TestLog.appInfo(ctx))
+            put("cameraHeightMm", c.cal.cameraHeightMm); put("width", c.width); put("height", c.height)
+            put("matMode", Settings.matMode(ctx)); put("settings", org.json.JSONObject(Settings.raw(ctx) as Map<*, *>))
+            put("markers", org.json.JSONObject().apply { (0..3).forEach { i -> c.cal.markerXY[i]?.let { put("$i", org.json.JSONArray(it.toList())) } } })
+            put("mapScore", map.score); put("bitmap", "${bmpW}x$bmpH"); put("ballPreviewPx", PreviewMonitor(c, map).ballDiameter())
+        }
         monitor = PreviewMonitor(c, map)
         withContext(recCtx) { r.start() }
         phase = Phase.ARMED
@@ -403,8 +416,20 @@ class PracticeController(private val ctx: Context, private val scope: CoroutineS
     private fun startLoop() {
         loop = scope.launch {
             val listener = object : PreviewMonitor.Listener {
-                override fun onState(s: PreviewMonitor.State) { scope.launch { monitorState = s } }
-                override fun onPutt(startMs: Long, endMs: Long) { val sp = monitor?.puttStartVideo(); scope.launch { cut(startMs, sp) } }
+                override fun onState(s: PreviewMonitor.State) {
+                    val m = monitor
+                    TestLog.event(ctx, "state") {
+                        put("state", s.name)
+                        m?.ballOverlay()?.let { put("ballPreview", org.json.JSONArray(it.toList())) }
+                        m?.restVideo()?.let { put("restVideo", org.json.JSONArray(it.toList())) }
+                    }
+                    scope.launch { monitorState = s }
+                }
+                override fun onPutt(startMs: Long, endMs: Long) {
+                    val sp = monitor?.puttStartVideo()
+                    TestLog.event(ctx, "putt_trigger") { put("startMs", startMs); put("endMs", endMs); sp?.let { put("startVideo", org.json.JSONArray(it.toList())) } }
+                    scope.launch { cut(startMs, sp) }
+                }
             }
             while (true) {
                 delay(45)
@@ -433,11 +458,18 @@ class PracticeController(private val ctx: Context, private val scope: CoroutineS
                     scope.launch {
                         overlay = ov; diagText = if (m.state == PreviewMonitor.State.WAIT_BALL) dg else ""
                         val now = SystemClock.elapsedRealtime()
+                        if (m.state == PreviewMonitor.State.WAIT_BALL && dg.isNotEmpty() && now - lastDiagLog > 3000) {
+                            lastDiagLog = now; TestLog.event(ctx, "diag") { put("text", dg) }
+                        }
                         if (!noBall) noBallSince = now
                         else if (now - noBallSince > 5000 && !diagSaved) {
                             diagSaved = true
                             val copy = b.copy(Bitmap.Config.ARGB_8888, false)
-                            launch(Dispatchers.IO) { runCatching { saveDiag(copy, "preview_noball", dg) } }
+                            launch(Dispatchers.IO) {
+                                runCatching { saveDiag(copy, "preview_noball", dg) }
+                                val img = TestLog.keepImage(ctx, copy, "noball")
+                                TestLog.event(ctx, "noball_image") { put("file", img); put("diag", dg) }
+                            }
                         }
                     }
                 }
@@ -477,6 +509,18 @@ class PracticeController(private val ctx: Context, private val scope: CoroutineS
                 val sec = (SystemClock.elapsedRealtime() - t0) / 1000.0
                 // a real putt leaves at > 0.25 m/s and is followed for at least 15 cm
                 val ok = res.putts.isNotEmpty() && res.putts.first().launchSpeedMps >= 0.25
+                val clip = withContext(Dispatchers.IO) { TestLog.keepClip(ctx, f, if (ok) "ok" else "fail") }
+                TestLog.event(ctx, "analysis") {
+                    put("ok", ok); put("clip", clip); put("sec", sec); put("frames", frames); put("offSec", off)
+                    put("preSec", preSec); put("lenSec", lenSec); startPx?.let { put("startVideo", org.json.JSONArray(it.toList())) }
+                    res.message?.let { put("msg", it) }
+                    put("putts", org.json.JSONArray().apply { res.putts.forEach { p -> put(org.json.JSONObject().apply {
+                        put("impactSec", p.impactTimeSec); put("dirDeg", p.startDirectionDeg); put("speed", p.launchSpeedMps)
+                        put("decel", p.launchDecelMps2); put("skidMm", p.skidDistanceMm); put("rollDecel", p.rollDecelMps2)
+                        put("trackedMm", p.trackedDistanceMm); put("stopped", p.stoppedInView); put("totalMm", p.totalDistanceMm)
+                        put("rmsMm", p.fitRmsMm); put("ballPx", p.ballPx); put("points", p.track.size)
+                    }) } })
+                }
                 if (ok) {
                     sessions.add(0, Store.save(ctx, f.name, res, sec))
                     message = "저장됨 · 분석 ${"%.1f".format(sec)}초 (${frames}프레임)"
@@ -485,6 +529,7 @@ class PracticeController(private val ctx: Context, private val scope: CoroutineS
                     message = "퍼트를 인식하지 못했습니다 (${"%.1f".format(sec)}초, ${frames}프레임)" + (saved?.let { " · 영상 저장: $it" } ?: "")
                 }
             } catch (e: Exception) {
+                TestLog.event(ctx, "analysis_error") { put("error", e.toString()) }
                 message = "분석 실패: ${e.message}"
             } finally {
                 analyzing--
@@ -499,6 +544,7 @@ class PracticeController(private val ctx: Context, private val scope: CoroutineS
         if (phase != Phase.ARMED) return
         val t = SystemClock.elapsedRealtime()
         val sp = monitor?.restVideo()
+        TestLog.event(ctx, "manual_putt")
         message = "4초 안에 퍼트하세요"
         scope.launch { delay(4000); cut(t, sp, preSec = 0.0, lenSec = 4.2) }
     }

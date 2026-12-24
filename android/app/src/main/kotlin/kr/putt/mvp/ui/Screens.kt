@@ -130,6 +130,14 @@ fun HomeScreen(onCamera: () -> Unit, onManual: () -> Unit, onImport: (Uri) -> Un
             OutlinedButton(onClick = onHistory, modifier = Modifier.weight(1f)) { Text("기록") }
             OutlinedButton(onClick = onSettings, modifier = Modifier.weight(1f)) { Text("설정 (마커·줄자 거리)") }
         }
+        Spacer(Modifier.height(12.dp))
+        var logInfo by remember { mutableStateOf(kr.putt.mvp.TestLog.summary(ctx)) }
+        Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+            OutlinedButton(onClick = { runCatching { kr.putt.mvp.TestLog.export(ctx) } }, enabled = logInfo.first > 0, modifier = Modifier.weight(1f)) {
+                Text("테스트 데이터 보내기 (영상 ${logInfo.second}개 · ${"%.0f".format(logInfo.first / 1e6)} MB)")
+            }
+            OutlinedButton(onClick = { kr.putt.mvp.TestLog.clear(ctx); logInfo = kr.putt.mvp.TestLog.summary(ctx) }, enabled = logInfo.first > 0) { Text("비우기") }
+        }
         Spacer(Modifier.height(20.dp))
         Text(
             "설치: 매트 원 4개(설정의 기준점 방식) 또는 마커 4장을 아래 그림처럼 0~3번 순서로 두고, 삼각대는 골퍼 맞은편(라인에서 약 80 cm, 렌즈 높이 약 90 cm)에 폰을 가로로 겁니다. " +
