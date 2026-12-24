@@ -27,3 +27,8 @@ tasks.register<JavaExec>("runVideo") {
     mainClass.set("kr.putt.cli.RunOnVideoKt")
     jvmArgs("-Xmx3g")
 }
+
+tasks.register<JavaExec>("runMat") {
+    classpath = sourceSets["cli"].runtimeClasspath
+    mainClass.set("kr.putt.cli.MatTestKt")
+}

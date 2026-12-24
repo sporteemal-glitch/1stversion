@@ -47,6 +47,21 @@ class Analyzer(private val cfg: AnalysisConfig = AnalysisConfig()) {
         return Calibrated(PlaneCalibration.fromMarkers(acc.medianCorners(), width, height, cfg), counts, sample, width, height)
     }
 
+    /** One grey frame (the [at]-th decoded) of a clip, with the clip size. For mat-point calibration. */
+    fun sampleFrame(open: () -> FrameSource, at: Int = 30): Triple<Mat, Int, Int> {
+        val g = Mat()
+        open().use { src ->
+            var i = 0
+            while (true) {
+                val f = src.next(decodePixels = true) ?: break
+                f.data?.let { it.gray(g) }
+                if (i++ >= at && !g.empty()) break
+            }
+            if (g.empty()) throw AnalysisException("보정 영상에서 화면을 읽지 못했습니다")
+            return Triple(g, src.width, src.height)
+        }
+    }
+
     /** Ball tracking only, with a known calibration (camera and markers have not moved). */
     fun analyzeWith(c: Calibrated, open: () -> FrameSource, stopAfterFirstPutt: Boolean = true): AnalysisResult {
         val tr = open().use { src ->

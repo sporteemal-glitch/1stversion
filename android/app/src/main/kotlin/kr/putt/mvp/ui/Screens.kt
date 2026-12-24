@@ -132,7 +132,7 @@ fun HomeScreen(onCamera: () -> Unit, onManual: () -> Unit, onImport: (Uri) -> Un
         }
         Spacer(Modifier.height(20.dp))
         Text(
-            "설치: 마커 4장(0~3번)을 아래 그림처럼 놓고, 삼각대는 골퍼 맞은편(라인에서 약 80 cm, 렌즈 높이 약 90 cm)에 폰을 가로로 겁니다. " +
+            "설치: 매트 원 4개(설정의 기준점 방식) 또는 마커 4장을 아래 그림처럼 0~3번 순서로 두고, 삼각대는 골퍼 맞은편(라인에서 약 80 cm, 렌즈 높이 약 90 cm)에 폰을 가로로 겁니다. " +
                 "연습 시작 → 마커 4장과 볼이 보이면 [준비 완료] → 이후에는 폰을 만지지 않고 퍼트하면 결과가 자동으로 표시됩니다.",
             color = Muted, fontSize = 14.sp,
         )
@@ -444,9 +444,23 @@ fun SettingsScreen(onBack: () -> Unit) {
         "d30" to "3번↔0번 (cm)", "d02" to "0번↔2번 대각선 (cm)",
     )
     Page("설정", onBack = { Settings.save(ctx, values); onBack() }) {
-        Text("줄자로 잰 마커 중심 간 거리를 넣으면 거리·속도 배율을 보정합니다. 비워 두면 마커 크기만으로 계산합니다.", color = Muted, fontSize = 14.sp)
-        Spacer(Modifier.height(12.dp))
         Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("기준점 방식", color = Ink, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                listOf("mat" to "매트 원 4개 (화면에서 지정)", "marker" to "인쇄 마커 0~3번").forEach { (k, l) ->
+                    if (values["calMode"] == k) Button(onClick = {}) { Text(l) } else OutlinedButton(onClick = { values["calMode"] = k }) { Text(l) }
+                }
+            }
+            Spacer(Modifier.height(8.dp))
+            Text("매트 원 중심 간 거리 (cm). 0: 골퍼 쪽 뒤, 1: 골퍼 쪽 앞, 2: 맞은편 앞, 3: 맞은편 뒤", color = Muted, fontSize = 14.sp)
+            listOf("ma" to "a: 0↔3 (매트 가로지름)", "mb" to "b: 1↔2 (매트 가로지름)", "mc" to "c: 0↔1 (길이 방향)", "md" to "d: 3↔2 (길이 방향)", "me" to "e: 0↔2 대각선 (비우면 직사각형으로 계산)").forEach { (k, l) ->
+                OutlinedTextField(
+                    value = values[k] ?: "", onValueChange = { values[k] = it }, label = { Text(l) }, singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), modifier = Modifier.fillMaxWidth(0.6f),
+                )
+            }
+            Spacer(Modifier.height(8.dp))
+            Text("인쇄 마커 방식: 줄자로 잰 마커 중심 간 거리를 넣으면 거리·속도 배율을 보정합니다. 비워 두면 마커 크기만으로 계산합니다.", color = Muted, fontSize = 14.sp)
             labels.forEach { (k, l) ->
                 OutlinedTextField(
                     value = values[k] ?: "", onValueChange = { values[k] = it }, label = { Text(l) }, singleLine = true,

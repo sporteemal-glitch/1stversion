@@ -2,6 +2,7 @@ package kr.putt.mvp
 
 import android.content.Context
 import kr.putt.analysis.AnalysisConfig
+import kr.putt.analysis.MatLayout
 import kr.putt.analysis.AnalysisResult
 import kr.putt.analysis.PuttResult
 import kr.putt.analysis.TapeDistances
@@ -97,9 +98,34 @@ object Settings {
         )
     }
 
+    /** Reference mode: true = printed mat points (tap), false = ArUco markers. */
+    fun matMode(ctx: Context): Boolean = ctx.getSharedPreferences(P, Context.MODE_PRIVATE).getString("calMode", "mat") == "mat"
+
+    private val matKeys = listOf("ma" to "35", "mb" to "35", "mc" to "45", "md" to "45", "me" to "57")
+
+    /** Mat point distances (stored in cm): a 0–3, b 1–2, c 0–1, d 3–2, e 0–2. */
+    fun matLayout(ctx: Context): MatLayout {
+        val sp = ctx.getSharedPreferences(P, Context.MODE_PRIVATE)
+        val v = matKeys.map { (k, def) -> (sp.getString(k, null)?.takeIf { it.isNotBlank() } ?: def).toDoubleOrNull()?.times(10) }
+        return MatLayout(v[0] ?: 350.0, v[1] ?: 350.0, v[2] ?: 450.0, v[3] ?: 450.0, v[4])
+    }
+
+    /** Last tapped points (video pixels) for re-use when the phone has not moved. */
+    fun lastTaps(ctx: Context): Map<Int, DoubleArray>? {
+        val s = ctx.getSharedPreferences(P, Context.MODE_PRIVATE).getString("matTaps", null) ?: return null
+        val n = s.split(",").mapNotNull { it.toDoubleOrNull() }
+        return if (n.size == 8) (0..3).associateWith { doubleArrayOf(n[2 * it], n[2 * it + 1]) } else null
+    }
+
+    fun saveTaps(ctx: Context, p: Map<Int, DoubleArray>) {
+        ctx.getSharedPreferences(P, Context.MODE_PRIVATE).edit()
+            .putString("matTaps", (0..3).joinToString(",") { "${p.getValue(it)[0]},${p.getValue(it)[1]}" }).apply()
+    }
+
     fun raw(ctx: Context): Map<String, String> {
         val sp = ctx.getSharedPreferences(P, Context.MODE_PRIVATE)
-        return (keys + "marker").associateWith { sp.getString(it, "") ?: "" }
+        return (keys + "marker").associateWith { sp.getString(it, "") ?: "" } +
+            matKeys.associate { (k, def) -> k to (sp.getString(k, null) ?: def) } + ("calMode" to (sp.getString("calMode", "mat") ?: "mat"))
     }
 
     fun save(ctx: Context, values: Map<String, String>) {

@@ -70,6 +70,8 @@ class PlaneCalibration private constructor(
     val cameraHeightMm: Double,
     val scale: Double,
     val scaleFromTape: Double?,
+    /** Ball candidates closer than this (mm) to a reference point are ignored (white marker paper). */
+    val exclusionMm: Double = 200.0,
 ) {
     /** Pixel -> plane coordinates (mm) of a point at height [z] mm above the mat. */
     fun pixelToPlane(u: Double, v: Double, z: Double = BALL_R): DoubleArray {
@@ -95,6 +97,11 @@ class PlaneCalibration private constructor(
 
     companion object {
         const val BALL_R = 21.335
+
+        internal fun create(
+            fx: Double, fy: Double, cx: Double, cy: Double, origin: V3, ex: V3, ey: V3, n: V3,
+            markerXY: Map<Int, DoubleArray>, cameraHeightMm: Double, scale: Double, scaleFromTape: Double?, exclusionMm: Double,
+        ) = PlaneCalibration(fx, fy, cx, cy, origin, ex, ey, n, markerXY, cameraHeightMm, scale, scaleFromTape, exclusionMm)
 
         fun fromMarkers(corners: Map<Int, DoubleArray>, width: Int, height: Int, cfg: AnalysisConfig): PlaneCalibration {
             val missing = (0..3).filter { it !in corners }

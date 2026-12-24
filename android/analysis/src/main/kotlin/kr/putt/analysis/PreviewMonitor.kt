@@ -211,7 +211,7 @@ class PreviewMonitor(c: Analyzer.Calibrated, private val map: PreviewMapping) {
             val dExp = cal.ballPxDiameter(pp[0], pp[1]) * map.scale()
             val expArea = PI * dExp * dExp / 4
             if (area < 0.25 * expArea || area > 3.0 * expArea) continue
-            if (cal.distanceToNearestMarker(pp[0], pp[1]) < 200 * cal.scale) continue
+            if (cal.distanceToNearestMarker(pp[0], pp[1]) < cal.exclusionMm * cal.scale) continue
             val d = hypot(u - c[0], v - c[1])
             if (d <= rad && d < bestD) { bestD = d; best = doubleArrayOf(u, v) }
         }

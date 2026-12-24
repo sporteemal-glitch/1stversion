@@ -80,7 +80,7 @@ class BallDetector(private val cal: PlaneCalibration) {
             val d = cal.ballPxDiameter(pp[0], pp[1])
             val ratio = area / (PI * d * d / 4)
             if (ratio < 0.3 || ratio > 2.2) continue
-            if (cal.distanceToNearestMarker(pp[0], pp[1]) < 200 * cal.scale) continue
+            if (cal.distanceToNearestMarker(pp[0], pp[1]) < cal.exclusionMm * cal.scale) continue
             // weighted centre
             val bx = st[i * 5 + Imgproc.CC_STAT_LEFT]
             val by = st[i * 5 + Imgproc.CC_STAT_TOP]

@@ -45,6 +45,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalConfiguration
@@ -69,6 +72,9 @@ import kr.putt.mvp.HighSpeedRecorder
 import kr.putt.mvp.MediaCodecFrameSource
 import kr.putt.analysis.PreviewMapping
 import kr.putt.analysis.PreviewMonitor
+import kr.putt.analysis.MatPoints
+import kr.putt.analysis.PlaneCalibration
+import kr.putt.analysis.fromPoints
 import kr.putt.mvp.Session
 import kr.putt.mvp.Settings
 import kr.putt.mvp.Store
@@ -78,6 +84,7 @@ import org.opencv.imgproc.Imgproc
 import java.io.File
 import java.util.concurrent.Executors
 import kotlin.math.abs
+import kotlin.math.hypot
 import kotlin.math.max
 
 /**
@@ -86,7 +93,7 @@ import kotlin.math.max
  * result appears on screen while recording continues for the next putt.
  */
 class PracticeController(private val ctx: Context, private val scope: CoroutineScope) {
-    enum class Phase { PREVIEW, CALIBRATING, ARMED, ERROR }
+    enum class Phase { PREVIEW, CALIBRATING, TAPPING, ARMED, ERROR }
 
     val mode = HighSpeedModes.best(ctx)
     var phase by mutableStateOf(Phase.PREVIEW)
@@ -95,6 +102,11 @@ class PracticeController(private val ctx: Context, private val scope: CoroutineS
     var analyzing by mutableIntStateOf(0)
     var overlay by mutableStateOf<Triple<DoubleArray?, DoubleArray, Double>?>(null) // ball, search, diameter (preview px)
     val sessions = mutableStateListOf<Session>()
+    /** Mat mode: tapped reference points, preview pixels (for drawing). */
+    val taps = mutableStateListOf<DoubleArray>()
+    private val tapVideo = ArrayList<DoubleArray>()
+    private var tapFrame: Triple<Mat, Int, Int>? = null
+    private var tapMap: PreviewMapping? = null
 
     private val recCtx = Executors.newSingleThreadExecutor().asCoroutineDispatcher()
     private val anaCtx = Executors.newSingleThreadExecutor().asCoroutineDispatcher()
@@ -147,11 +159,15 @@ class PracticeController(private val ctx: Context, private val scope: CoroutineS
 
     private fun grabPreview(): Bitmap? = view?.takeIf { it.isAvailable }?.getBitmap(bmp)
 
-    /** Setup: 1.5 s recording -> marker calibration -> preview mapping -> continuous recording. */
+    /**
+     * Setup: 1.5 s recording -> preview mapping -> marker calibration (markers) or point taps
+     * (mat) -> continuous recording.
+     */
     fun setup() {
         val r = recorder ?: return
         loop?.cancel(); monitor = null; overlay = null
-        phase = Phase.CALIBRATING; message = "마커 인식 중… 폰과 마커를 움직이지 마세요"
+        val mat = Settings.matMode(ctx)
+        phase = Phase.CALIBRATING; message = if (mat) "화면 저장 중… 폰을 움직이지 마세요" else "마커 인식 중… 폰과 마커를 움직이지 마세요"
         if (!r.aeLocked) r.setAeLock(true)
         scope.launch {
             try {
@@ -161,20 +177,79 @@ class PracticeController(private val ctx: Context, private val scope: CoroutineS
                 val f = withContext(recCtx) { r.stop() } ?: throw IllegalStateException("보정 영상 저장 실패")
                 val pv = grabPreview() ?: throw IllegalStateException("미리보기 화면을 읽지 못했습니다")
                 val pg = Mat(); Utils.bitmapToMat(pv, pg); Imgproc.cvtColor(pg, pg, Imgproc.COLOR_RGBA2GRAY)
+                if (mat) {
+                    val fr = withContext(anaCtx) { Analyzer(Settings.load(ctx)).sampleFrame({ MediaCodecFrameSource(ctx, Uri.fromFile(f)) }) }
+                    f.delete()
+                    val map = withContext(anaCtx) { PreviewMapping.find(fr.first, pg) }
+                    if (map.score < 0.4) throw IllegalStateException("미리보기와 녹화 영상을 맞추지 못했습니다 (일치도 ${"%.2f".format(map.score)})")
+                    tapFrame = fr; tapMap = map
+                    tapVideo.clear(); taps.clear()
+                    // phone not moved since last time: find the circles again near the previous points
+                    Settings.lastTaps(ctx)?.let { prev ->
+                        val found = withContext(anaCtx) { (0..3).map { MatPoints.refineCircle(fr.first, prev.getValue(it)[0], prev.getValue(it)[1], 30) } }
+                        if (found.withIndex().all { (i, q) -> q != null && hypot(q[0] - prev.getValue(i)[0], q[1] - prev.getValue(i)[1]) < 25 }) found.forEach { addTap(it!!) }
+                    }
+                    phase = Phase.TAPPING
+                    message = if (taps.size == 4) "이전 위치에서 원 4개를 다시 찾았습니다. 맞으면 [확인]" else null
+                    return@launch
+                }
                 val c = withContext(anaCtx) { Analyzer(Settings.load(ctx)).calibrate { MediaCodecFrameSource(ctx, Uri.fromFile(f)) } }
                 f.delete()
                 val map = withContext(anaCtx) { PreviewMapping.find(c.sampleGray, pg) }
                 if (map.score < 0.4) throw IllegalStateException("미리보기와 녹화 영상을 맞추지 못했습니다 (일치도 ${"%.2f".format(map.score)})")
-                calibrated = c
-                monitor = PreviewMonitor(c, map)
-                withContext(recCtx) { r.start() }
-                phase = Phase.ARMED
-                message = "보정 완료 · 카메라 높이 ${"%.2f".format(c.cal.cameraHeightMm / 1000)} m"
-                startLoop()
+                arm(c, map)
             } catch (e: Exception) {
                 fail(e.message ?: e.toString())
             }
         }
+    }
+
+    private fun addTap(v: DoubleArray) {
+        tapVideo.add(v)
+        taps.add(tapMap!!.toPreview(v[0], v[1]))
+    }
+
+    /** A tap on the preview at preview-bitmap pixels (x, y): snapped to the printed circle nearby. */
+    fun tap(x: Double, y: Double) {
+        if (phase != Phase.TAPPING || taps.size >= 4) return
+        val map = tapMap ?: return
+        val fr = tapFrame ?: return
+        val v = map.toVideo(x, y)
+        scope.launch {
+            val r = withContext(anaCtx) { MatPoints.refineCircle(fr.first, v[0], v[1]) }
+            if (taps.size < 4) {
+                addTap(r ?: v)
+                message = if (r == null) "원을 찾지 못해 누른 위치를 사용합니다 (가운데를 정확히 누르세요)" else null
+            }
+        }
+    }
+
+    fun undoTap() { if (taps.isNotEmpty()) { taps.removeAt(taps.lastIndex); tapVideo.removeAt(tapVideo.lastIndex) } }
+
+    fun confirmTaps() {
+        val fr = tapFrame ?: return
+        val map = tapMap ?: return
+        if (tapVideo.size != 4) return
+        scope.launch {
+            try {
+                val pts = (0..3).associateWith { tapVideo[it] }
+                val cal = withContext(anaCtx) { PlaneCalibration.fromPoints(pts, Settings.matLayout(ctx), fr.second, fr.third, Settings.load(ctx)) }
+                Settings.saveTaps(ctx, pts)
+                arm(Analyzer.Calibrated(cal, emptyMap(), fr.first, fr.second, fr.third), map)
+            } catch (e: Exception) {
+                message = e.message ?: e.toString()
+            }
+        }
+    }
+
+    private suspend fun arm(c: Analyzer.Calibrated, map: PreviewMapping) {
+        val r = recorder ?: return
+        calibrated = c
+        monitor = PreviewMonitor(c, map)
+        withContext(recCtx) { r.start() }
+        phase = Phase.ARMED
+        message = "보정 완료 · 카메라 높이 ${"%.2f".format(c.cal.cameraHeightMm / 1000)} m"
+        startLoop()
     }
 
     private fun startLoop() {
@@ -302,6 +377,25 @@ fun PracticeScreen(onOpen: (String) -> Unit, onBack: () -> Unit) {
                     drawCircle(Color.White.copy(alpha = 0.35f), (6 * d * sx).toFloat(), Offset((search[0] * sx).toFloat(), (search[1] * sy).toFloat()), style = Stroke(2f))
                     ball?.let { drawCircle(Color(0xFF00E676), (d * sx).toFloat().coerceAtLeast(8f), Offset((it[0] * sx).toFloat(), (it[1] * sy).toFloat()), style = Stroke(4f)) }
                 }
+                if (pc.phase == PracticeController.Phase.TAPPING) {
+                    val paint = remember { android.graphics.Paint().apply { color = android.graphics.Color.WHITE; textSize = 44f; isFakeBoldText = true; setShadowLayer(6f, 0f, 0f, android.graphics.Color.BLACK) } }
+                    Canvas(Modifier.fillMaxSize().pointerInput(Unit) {
+                        detectTapGestures { o -> pc.tap(o.x.toDouble() * PracticeController.PW / size.width, o.y.toDouble() * PracticeController.PH / size.height) }
+                    }) {
+                        val sx = size.width / PracticeController.PW; val sy = size.height / PracticeController.PH
+                        pc.taps.forEachIndexed { i, p ->
+                            val c = Offset((p[0] * sx).toFloat(), (p[1] * sy).toFloat())
+                            drawCircle(Color(0xFFFF3D00), 22f, c, style = Stroke(4f))
+                            drawLine(Color(0xFFFF3D00), c - Offset(30f, 0f), c + Offset(30f, 0f), 2f)
+                            drawLine(Color(0xFFFF3D00), c - Offset(0f, 30f), c + Offset(0f, 30f), 2f)
+                            drawContext.canvas.nativeCanvas.drawText("$i", c.x + 26f, c.y - 26f, paint)
+                        }
+                        if (pc.taps.size == 4) {
+                            val o = listOf(0, 1, 2, 3, 0).map { pc.taps[it] }.map { Offset((it[0] * sx).toFloat(), (it[1] * sy).toFloat()) }
+                            for (k in 0 until 4) drawLine(Color(0xFFFFC107), o[k], o[k + 1], 3f)
+                        }
+                    }
+                }
             }
           }
             Column(Modifier.align(Alignment.TopStart).padding(14.dp)) {
@@ -309,7 +403,8 @@ fun PracticeScreen(onOpen: (String) -> Unit, onBack: () -> Unit) {
                 Text(pc.mode?.toString() ?: "", color = Color.White.copy(alpha = 0.7f), fontSize = 12.sp)
                 Spacer(Modifier.height(6.dp))
                 val status = when (pc.phase) {
-                    PracticeController.Phase.PREVIEW -> "마커 4장과 볼이 화면에 모두 보이게 놓고 [준비 완료]를 누르세요"
+                    PracticeController.Phase.PREVIEW -> if (Settings.matMode(ctx)) "매트 기준 원 4개가 화면에 모두 보이게 놓고 [준비 완료]를 누르세요" else "마커 4장과 볼이 화면에 모두 보이게 놓고 [준비 완료]를 누르세요"
+                    PracticeController.Phase.TAPPING -> if (pc.taps.size < 4) "${pc.taps.size}번 원 가운데를 누르세요 · " + TAP_HINT[pc.taps.size] else "원 4개 확인 후 [확인]"
                     PracticeController.Phase.CALIBRATING -> "마커 인식 중…"
                     PracticeController.Phase.ERROR -> "오류"
                     PracticeController.Phase.ARMED -> when (pc.monitorState) {
@@ -324,7 +419,11 @@ fun PracticeScreen(onOpen: (String) -> Unit, onBack: () -> Unit) {
                 pc.message?.let { Text(it, color = if (pc.phase == PracticeController.Phase.ERROR) Color(0xFFFFC107) else Color.White, fontSize = 14.sp) }
                 if (pc.analyzing > 0) Text("분석 중…", color = Color(0xFF00E676), fontSize = 16.sp)
             }
-            Row(Modifier.align(Alignment.BottomStart).padding(14.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            if (pc.phase == PracticeController.Phase.TAPPING) Row(Modifier.align(Alignment.BottomStart).padding(14.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Button(onClick = { pc.confirmTaps() }, enabled = pc.taps.size == 4) { Text("확인", fontSize = 16.sp) }
+                OutlinedButton(onClick = { pc.undoTap() }, enabled = pc.taps.isNotEmpty()) { Text("되돌리기", color = Color.White) }
+                OutlinedButton(onClick = { pc.setup() }) { Text("다시 촬영", color = Color.White) }
+            } else Row(Modifier.align(Alignment.BottomStart).padding(14.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 Button(onClick = { pc.setup() }, enabled = pc.phase != PracticeController.Phase.CALIBRATING && pc.mode != null) {
                     Text(if (pc.phase == PracticeController.Phase.ARMED) "다시 보정" else "준비 완료", fontSize = 16.sp)
                 }
@@ -338,6 +437,8 @@ fun PracticeScreen(onOpen: (String) -> Unit, onBack: () -> Unit) {
         }
     }
 }
+
+private val TAP_HINT = listOf("골퍼 쪽 뒤", "골퍼 쪽 앞(목표 쪽)", "맞은편 앞(목표 쪽)", "맞은편 뒤")
 
 /** Landscape: preview left, results right. Portrait: preview top, results below. */
 @Composable
