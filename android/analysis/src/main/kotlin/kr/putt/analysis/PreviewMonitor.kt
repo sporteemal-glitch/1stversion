@@ -239,6 +239,10 @@ class PreviewMonitor(c: Analyzer.Calibrated, private val map: PreviewMapping) {
     fun candidate(): DoubleArray? = if (state == State.WAIT_BALL) rest else null
     fun ballDiameter(): Double = ballD
 
+    /** Why the last full-mat search found no ball: threshold and the largest blobs with their checks. */
+    @Volatile var diag: String = ""
+        private set
+
     /** Brightest unsaturated blob of about ball size near (cu, cv), in preview pixels. */
     private fun find(c: DoubleArray, rad: Double): DoubleArray? {
         val x0 = max(c[0] - rad, 0.0).toInt(); val y0 = max(c[1] - rad, 0.0).toInt()
@@ -274,7 +278,9 @@ class PreviewMonitor(c: Analyzer.Calibrated, private val map: PreviewMapping) {
         val k = (max(3.0, 0.45 * ballD).toInt()) or 1
         Imgproc.morphologyEx(mask, mask, Imgproc.MORPH_OPEN, Imgproc.getStructuringElement(Imgproc.MORPH_ELLIPSE, org.opencv.core.Size(k.toDouble(), k.toDouble())))
         val n = Imgproc.connectedComponentsWithStats(mask, labels, stats, cents, 8, CvType.CV_32S)
-        if (n < 2) return null
+        val full = rad > 1000
+        if (n < 2) { if (full) diag = "흰 영역 없음 · thr %.2f · 화소 %d".format(thr, sorted.size); return null }
+        val notes = ArrayList<Pair<Double, String>>()
         val st = IntArray(n * 5); stats.get(0, 0, st)
         val ce = DoubleArray(n * 2); cents.get(0, 0, ce)
         var best: DoubleArray? = null; var bestD = Double.MAX_VALUE
@@ -282,19 +288,28 @@ class PreviewMonitor(c: Analyzer.Calibrated, private val map: PreviewMapping) {
             val area = st[k * 5 + Imgproc.CC_STAT_AREA].toDouble()
             if (area < 3) continue
             val bw = st[k * 5 + Imgproc.CC_STAT_WIDTH].toDouble(); val bh = st[k * 5 + Imgproc.CC_STAT_HEIGHT].toDouble()
-            if (min(bw, bh) / max(bw, bh) < 0.4) continue
-            if (area / (bw * bh) < 0.4) continue // hollow printed rings
             val u = ce[k * 2] + x0; val v = ce[k * 2 + 1] + y0
-            // same checks as the full-resolution detector: size expected at that spot, not on a marker sheet
             val vp = map.toVideo(u, v)
             val pp = cal.pixelToPlane(vp[0], vp[1])
             val dExp = cal.ballPxDiameter(pp[0], pp[1]) * map.scale()
             val expArea = PI * dExp * dExp / 4
-            if (area < 0.45 * expArea || area > 2.0 * expArea) continue
-            if (cal.distanceToNearestMarker(pp[0], pp[1]) < cal.exclusionMm * cal.scale) continue
+            val asp = min(bw, bh) / max(bw, bh); val fill = area / (bw * bh); val ar = area / expArea
+            val md = cal.distanceToNearestMarker(pp[0], pp[1]) / cal.scale
+            val why = when {
+                asp < 0.4 -> "모양"
+                fill < 0.4 -> "속빈"
+                ar < 0.45 -> "작음"
+                ar > 2.0 -> "큼"
+                md < cal.exclusionMm -> "기준점"
+                else -> null
+            }
+            if (full && area >= 0.2 * expArea) notes.add(area to "(%d,%d) 크기%.2f 원%.2f 채움%.2f 기준%.0fmm %s".format(u.toInt(), v.toInt(), ar, asp, fill, md, why ?: "OK"))
+            if (why != null) continue
             val d = hypot(u - c[0], v - c[1])
             if (d <= rad && d < bestD) { bestD = d; best = doubleArrayOf(u, v) }
         }
+        if (full) diag = "thr %.2f · 예상 볼 %.0fpx · 화면 %dx%d\n".format(thr, ballD, bgr.cols(), bgr.rows()) +
+            notes.sortedByDescending { it.first }.take(4).joinToString("\n") { it.second }
         return best
     }
 }

@@ -182,6 +182,10 @@ class PracticeController(private val ctx: Context, private val scope: CoroutineS
     }
 
     private var remapJob: Job? = null
+    /** Ball-search diagnostics shown while waiting for the ball. */
+    var diagText by mutableStateOf("")
+    private var noBallSince = 0L
+    private var diagSaved = false
 
     /**
      * The TextureView's transform. getBitmap() returns the picture without it, so points found on
@@ -312,6 +316,26 @@ class PracticeController(private val ctx: Context, private val scope: CoroutineS
         "사진/PuttMVP/$name"
     }.getOrNull()
 
+    /** Saves a preview frame plus the ball-search notes (as a .txt next to it) to Pictures/PuttMVP. */
+    private fun saveDiag(b: Bitmap, tag: String, notes: String) {
+        val t = System.currentTimeMillis()
+        val r = ctx.contentResolver
+        val img = android.content.ContentValues().apply {
+            put(android.provider.MediaStore.Images.Media.DISPLAY_NAME, "${tag}_$t.jpg")
+            put(android.provider.MediaStore.Images.Media.MIME_TYPE, "image/jpeg")
+            if (Build.VERSION.SDK_INT >= 29) put(android.provider.MediaStore.Images.Media.RELATIVE_PATH, "Pictures/PuttMVP")
+        }
+        r.insert(android.provider.MediaStore.Images.Media.EXTERNAL_CONTENT_URI, img)?.let { u -> r.openOutputStream(u)?.use { b.compress(Bitmap.CompressFormat.JPEG, 92, it) } }
+        if (Build.VERSION.SDK_INT >= 29) {
+            val txt = android.content.ContentValues().apply {
+                put(android.provider.MediaStore.Downloads.DISPLAY_NAME, "${tag}_$t.txt")
+                put(android.provider.MediaStore.Downloads.MIME_TYPE, "text/plain")
+                put(android.provider.MediaStore.Downloads.RELATIVE_PATH, "Download/PuttMVP")
+            }
+            r.insert(android.provider.MediaStore.Downloads.EXTERNAL_CONTENT_URI, txt)?.let { u -> r.openOutputStream(u)?.use { it.write(notes.toByteArray()) } }
+        }
+    }
+
     /** Copies a clip whose analysis failed to Movies/PuttMVP so it can be sent for diagnosis. */
     private fun saveClip(f: File): String? = runCatching {
         val name = "putt_${System.currentTimeMillis()}.mp4"
@@ -368,6 +392,7 @@ class PracticeController(private val ctx: Context, private val scope: CoroutineS
     private suspend fun arm(c: Analyzer.Calibrated, map: PreviewMapping) {
         val r = recorder ?: return
         calibrated = c
+        diagSaved = false; noBallSince = SystemClock.elapsedRealtime()
         monitor = PreviewMonitor(c, map)
         withContext(recCtx) { r.start() }
         phase = Phase.ARMED
@@ -403,7 +428,18 @@ class PracticeController(private val ctx: Context, private val scope: CoroutineS
                         m.process(previewBgr, SystemClock.elapsedRealtime(), listener)
                     } finally { busy = false }
                     val ov = Triple(m.ballOverlay() ?: m.candidate(), m.searchPoint(), m.ballDiameter())
-                    scope.launch { overlay = ov }
+                    val dg = m.diag
+                    val noBall = m.state == PreviewMonitor.State.WAIT_BALL && m.candidate() == null
+                    scope.launch {
+                        overlay = ov; diagText = if (m.state == PreviewMonitor.State.WAIT_BALL) dg else ""
+                        val now = SystemClock.elapsedRealtime()
+                        if (!noBall) noBallSince = now
+                        else if (now - noBallSince > 5000 && !diagSaved) {
+                            diagSaved = true
+                            val copy = b.copy(Bitmap.Config.ARGB_8888, false)
+                            launch(Dispatchers.IO) { runCatching { saveDiag(copy, "preview_noball", dg) } }
+                        }
+                    }
                 }
             }
         }
@@ -562,6 +598,8 @@ fun PracticeScreen(onOpen: (String) -> Unit, onBack: () -> Unit) {
                 Text(status, color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold,
                     modifier = Modifier.background(Color.Black.copy(alpha = 0.45f), RoundedCornerShape(6.dp)).padding(8.dp))
                 pc.message?.let { Text(it, color = if (pc.phase == PracticeController.Phase.ERROR) Color(0xFFFFC107) else Color.White, fontSize = 14.sp) }
+                if (pc.diagText.isNotEmpty()) Text(pc.diagText, color = Color(0xFFFFEB3B), fontSize = 11.sp, lineHeight = 13.sp,
+                    modifier = Modifier.background(Color.Black.copy(alpha = 0.6f)).padding(4.dp))
                 if (pc.analyzing > 0) Text("분석 중…", color = Color(0xFF00E676), fontSize = 16.sp)
             }
             if (pc.phase == PracticeController.Phase.TAPPING) FlowRow(Modifier.align(Alignment.BottomStart).padding(14.dp), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
