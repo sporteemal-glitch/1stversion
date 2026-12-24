@@ -63,16 +63,28 @@ class Analyzer(private val cfg: AnalysisConfig = AnalysisConfig()) {
     }
 
     /** Ball tracking only, with a known calibration (camera and markers have not moved). */
-    fun analyzeWith(c: Calibrated, open: () -> FrameSource, stopAfterFirstPutt: Boolean = true, startPx: DoubleArray? = null): AnalysisResult {
+    /** Frames read by the last analyzeWith call (for timing reports). */
+    var lastFrames = 0
+        private set
+
+    /**
+     * [skipSec]: frames before this (from the source's first frame) are decoded but not examined;
+     * [maxSec]: stop reading after this much video from the source's first frame.
+     */
+    fun analyzeWith(c: Calibrated, open: () -> FrameSource, stopAfterFirstPutt: Boolean = true, startPx: DoubleArray? = null,
+                    skipSec: Double = 0.0, maxSec: Double = Double.MAX_VALUE): AnalysisResult {
         val tr = open().use { src ->
             val tr = BallTracker(c.cal, src.captureFps, src.width, src.height, startPx)
+            val skip = (skipSec * src.captureFps).toInt(); val maxN = (maxSec * src.captureFps).toLong().coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
             var i = 0
-            while (true) {
-                val f = src.next(decodePixels = tr.wantsFrame(i)) ?: break
+            while (i < maxN) {
+                val f = src.next(decodePixels = i >= skip && tr.wantsFrame(i)) ?: break
                 i++
+                if (i <= skip) continue
                 f.data?.let { tr.feed(f.index, it) }
                 if (stopAfterFirstPutt && tr.hasCompletedPutt(c.cal)) break
             }
+            lastFrames = i
             tr
         }
         val putts = tr.finish().mapNotNull { Metrics.compute(it, c.cal) }.filter { it.trackedDistanceMm >= 150 }
@@ -137,7 +149,7 @@ class Analyzer(private val cfg: AnalysisConfig = AnalysisConfig()) {
  */
 class BallTracker(private val cal: PlaneCalibration, private val fps: Double, private val w: Int, private val h: Int, startPx: DoubleArray? = null) {
     private val det = BallDetector(cal)
-    private val searchR = if (startPx != null) 120.0 else 300.0
+    private val searchR = if (startPx != null) 200.0 else 300.0
     private val search: DoubleArray = startPx ?: run {
         val xMin = (0..3).minOf { cal.markerXY.getValue(it)[0] }
         cal.planeToPixel(xMin + 100 * cal.scale, 0.0)

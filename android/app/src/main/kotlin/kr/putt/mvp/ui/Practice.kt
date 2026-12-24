@@ -446,7 +446,7 @@ class PracticeController(private val ctx: Context, private val scope: CoroutineS
     }
 
     /** Ends the current file right after a putt, restarts recording, analyses the putt window. */
-    private fun cut(startMs: Long, startPx: DoubleArray? = null) {
+    private fun cut(startMs: Long, startPx: DoubleArray? = null, preSec: Double = 0.25, lenSec: Double = 1.6) {
         val r = recorder ?: return
         val c = calibrated ?: return
         scope.launch {
@@ -463,12 +463,15 @@ class PracticeController(private val ctx: Context, private val scope: CoroutineS
             try {
                 val t0 = SystemClock.elapsedRealtime()
                 val off = (startMs - fileStart) / 1000.0
+                var frames = 0
                 val res = withContext(anaCtx) {
                     val a = Analyzer(Settings.load(ctx))
                     val uri = Uri.fromFile(f)
-                    var rr = a.analyzeWith(c, { MediaCodecFrameSource(ctx, uri, max(0.0, off - 1.5)) }, startPx = startPx)
-                    if (rr.putts.isEmpty() && startPx != null) rr = a.analyzeWith(c, { MediaCodecFrameSource(ctx, uri, max(0.0, off - 1.5)) })
-                    if (rr.putts.isEmpty() && off > 1.5) rr = a.analyzeWith(c, { MediaCodecFrameSource(ctx, uri, max(0.0, off - 6.0)) })
+                    // single pass over [start - 0.25 s, start + 1.3 s]; seek lands on the sync frame before
+                    val from = max(0.0, off - 1.0)
+                    val rr = a.analyzeWith(c, { MediaCodecFrameSource(ctx, uri, from) }, startPx = startPx,
+                        skipSec = max(0.0, off - preSec - from), maxSec = off - from + lenSec)
+                    frames = a.lastFrames
                     rr
                 }
                 val sec = (SystemClock.elapsedRealtime() - t0) / 1000.0
@@ -476,10 +479,10 @@ class PracticeController(private val ctx: Context, private val scope: CoroutineS
                 val ok = res.putts.isNotEmpty() && res.putts.first().launchSpeedMps >= 0.25
                 if (ok) {
                     sessions.add(0, Store.save(ctx, f.name, res, sec))
-                    message = "저장됨 · 분석 ${"%.1f".format(sec)}초"
+                    message = "저장됨 · 분석 ${"%.1f".format(sec)}초 (${frames}프레임)"
                 } else {
                     val saved = withContext(anaCtx) { saveClip(f) }
-                    message = "퍼트를 인식하지 못했습니다 (볼을 다시 놓고 퍼트하세요)" + (saved?.let { " · 영상 저장: $it" } ?: "")
+                    message = "퍼트를 인식하지 못했습니다 (${"%.1f".format(sec)}초, ${frames}프레임)" + (saved?.let { " · 영상 저장: $it" } ?: "")
                 }
             } catch (e: Exception) {
                 message = "분석 실패: ${e.message}"
@@ -497,7 +500,7 @@ class PracticeController(private val ctx: Context, private val scope: CoroutineS
         val t = SystemClock.elapsedRealtime()
         val sp = monitor?.restVideo()
         message = "4초 안에 퍼트하세요"
-        scope.launch { delay(4000); cut(t, sp) }
+        scope.launch { delay(4000); cut(t, sp, preSec = 0.0, lenSec = 4.2) }
     }
 
     fun close() {

@@ -171,6 +171,10 @@ class PreviewMonitor(c: Analyzer.Calibrated, private val map: PreviewMapping) {
     private var startRest: DoubleArray? = null
     private var stableSince = 0L
     private var lastAtRest = 0L
+    private var goneFrames = 0
+    /** Recording kept after the putt start for analysis. */
+    var windowMs = 1300L
+    private var seenMoving = false
     private var startMs = 0L
     private var last: DoubleArray? = null
     private var lastSeen = 0L
@@ -200,25 +204,28 @@ class PreviewMonitor(c: Analyzer.Calibrated, private val map: PreviewMapping) {
             State.READY -> {
                 val r = rest!!
                 val b = find(r, 6 * ballD)
-                if (b == null) { if (now - lastAtRest > 3000) { rest = null; set(State.WAIT_BALL, l) }; return }
-                val d = hypot(b[0] - r[0], b[1] - r[1])
-                if (d < 0.5 * ballD) { lastAtRest = now; return }
-                // displaced by more than one ball diameter and nothing left at the rest spot
-                if (d > 1.0 * ballD && find(r, 0.6 * ballD) == null) {
-                    startMs = now; last = b; lastSeen = now; stillSince = now; startRest = r
-                    set(State.MOVING, l)
-                }
+                if (b != null && hypot(b[0] - r[0], b[1] - r[1]) < 0.5 * ballD) { lastAtRest = now; goneFrames = 0; return }
+                // A rolling ball is a blurred streak in the preview and is often not found at all, so the
+                // putt starts when the ball has left its rest spot (two frames in a row); the 240 fps
+                // recording follows the roll.
+                if (find(r, 0.6 * ballD) != null) { lastAtRest = now; goneFrames = 0; return }
+                if (++goneFrames < 2) return
+                startMs = lastAtRest; last = b; seenMoving = false; lastSeen = now; stillSince = now; startRest = r
+                set(State.MOVING, l)
             }
             State.MOVING -> {
-                val p = last!!
+                val p = last ?: startRest!!
                 val b = find(p, 10 * ballD)
-                if (b != null) {
+                if (b != null && hypot(b[0] - startRest!![0], b[1] - startRest!![1]) > 1.0 * ballD) {
                     if (hypot(b[0] - p[0], b[1] - p[1]) > 0.3 * ballD) stillSince = now
+                    if (last != null) seenMoving = true
                     last = b; lastSeen = now
                 }
-                val gone = now - lastSeen > 400
-                val stopped = now - stillSince > 500
-                if (gone || stopped || now - startMs > 4000) {
+                val stopped = seenMoving && now - stillSince > 600
+                val gone = seenMoving && now - lastSeen > 800
+                // launch, skid and deceleration come from the first [windowMs] of the 240 fps
+                // recording; the rest of the roll is predicted, so the result is ready right after
+                if (stopped || gone || now - startMs >= windowMs) {
                     l.onPutt(startMs, now)
                     cooldownUntil = now + 800; rest = null
                     set(State.COOLDOWN, l)
