@@ -6,6 +6,10 @@ import android.view.TextureView
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.layout.ContentScale
+import kr.putt.mvp.R
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -105,6 +109,7 @@ fun HomeScreen(onCamera: () -> Unit, onManual: () -> Unit, onImport: (Uri) -> Un
     val ctx = LocalContext.current
     val mode = remember { runCatching { HighSpeedModes.best(ctx) }.getOrNull() }
     Page("퍼팅 분석") {
+      Column(Modifier.verticalScroll(rememberScrollState())) {
         Text(
             if (mode != null) "이 폰의 고속 촬영: ${mode.size.width}×${mode.size.height} ${mode.fps}fps"
             else "이 폰은 앱 내 고속 촬영을 지원하지 않습니다. 카메라 앱 슬로우 모션 영상을 불러오세요.",
@@ -127,10 +132,17 @@ fun HomeScreen(onCamera: () -> Unit, onManual: () -> Unit, onImport: (Uri) -> Un
         }
         Spacer(Modifier.height(20.dp))
         Text(
-            "준비: 마커 4장(0~3번)을 볼 진행 방향 양옆에 놓고, 폰을 볼 뒤 1 m · 높이 약 1 m 삼각대에 가로로 고정합니다. " +
+            "설치: 마커 4장(0~3번)을 아래 그림처럼 놓고, 삼각대는 골퍼 맞은편(라인에서 약 80 cm, 렌즈 높이 약 90 cm)에 폰을 가로로 겁니다. " +
                 "연습 시작 → 마커 4장과 볼이 보이면 [준비 완료] → 이후에는 폰을 만지지 않고 퍼트하면 결과가 자동으로 표시됩니다.",
             color = Muted, fontSize = 14.sp,
         )
+        Spacer(Modifier.height(8.dp))
+        Image(
+            painter = painterResource(R.drawable.layout_guide), contentDescription = "마커·삼각대 배치",
+            modifier = Modifier.fillMaxWidth().background(Color.White, RoundedCornerShape(8.dp)),
+            contentScale = ContentScale.FillWidth,
+        )
+      }
     }
 }
 
