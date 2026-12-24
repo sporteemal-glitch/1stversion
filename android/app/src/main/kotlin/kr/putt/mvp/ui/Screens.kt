@@ -66,6 +66,9 @@ import kr.putt.analysis.Analyzer
 import kr.putt.analysis.PuttResult
 import kr.putt.mvp.HighSpeedModes
 import kr.putt.mvp.HighSpeedRecorder
+import kr.putt.mvp.PreviewRotation
+import kr.putt.mvp.applyPreviewTransform
+import kr.putt.mvp.displayRotationDegrees
 import kr.putt.mvp.MediaCodecFrameSource
 import kr.putt.mvp.Session
 import kr.putt.mvp.Settings
@@ -145,6 +148,9 @@ fun CameraScreen(onRecorded: (File) -> Unit, onBack: () -> Unit) {
         mode?.let { m -> runCatching { HighSpeedRecorder(ctx, m, Store.videoDir(ctx)) { error = it } }.onFailure { error = it.message }.getOrNull() }
     }
     DisposableEffect(Unit) { onDispose { recorder?.close() } }
+    val so = remember { recorder?.sensorOrientation() ?: 90 }
+    var tvRef by remember { mutableStateOf<TextureView?>(null) }
+    fun fix(tv: TextureView) { tvRef = tv; mode?.let { m -> tv.post { applyPreviewTransform(tv, m.size.width, m.size.height, so, (displayRotationDegrees(ctx) + PreviewRotation.get(ctx)) % 360) } } }
     LaunchedEffect(recording) {
         seconds = 0
         while (recording) { delay(1000); seconds++ }
@@ -156,9 +162,10 @@ fun CameraScreen(onRecorded: (File) -> Unit, onBack: () -> Unit) {
                     TextureView(c).apply {
                         surfaceTextureListener = object : TextureView.SurfaceTextureListener {
                             override fun onSurfaceTextureAvailable(st: SurfaceTexture, w: Int, h: Int) {
+                                fix(this@apply)
                                 runCatching { recorder.open(st) }.onFailure { error = it.message }
                             }
-                            override fun onSurfaceTextureSizeChanged(st: SurfaceTexture, w: Int, h: Int) {}
+                            override fun onSurfaceTextureSizeChanged(st: SurfaceTexture, w: Int, h: Int) = fix(this@apply)
                             override fun onSurfaceTextureDestroyed(st: SurfaceTexture) = true
                             override fun onSurfaceTextureUpdated(st: SurfaceTexture) {}
                         }
@@ -178,6 +185,10 @@ fun CameraScreen(onRecorded: (File) -> Unit, onBack: () -> Unit) {
             error?.let { Text(it, color = Color(0xFFFFC107), fontSize = 14.sp) }
         }
         Column(Modifier.align(Alignment.CenterEnd).padding(20.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+            OutlinedButton(onClick = { PreviewRotation.next(ctx); tvRef?.let { fix(it) } }, enabled = !recording) {
+                Text("화면 회전", color = Color.White)
+            }
+            Spacer(Modifier.height(10.dp))
             OutlinedButton(onClick = { aeLock = !aeLock; recorder?.setAeLock(aeLock) }) {
                 Text(if (aeLock) "노출 고정됨" else "노출 고정", color = Color.White)
             }

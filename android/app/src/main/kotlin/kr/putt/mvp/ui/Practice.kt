@@ -62,6 +62,9 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kr.putt.analysis.Analyzer
 import kr.putt.mvp.HighSpeedModes
+import kr.putt.mvp.PreviewRotation
+import kr.putt.mvp.applyPreviewTransform
+import kr.putt.mvp.displayRotationDegrees
 import kr.putt.mvp.HighSpeedRecorder
 import kr.putt.mvp.MediaCodecFrameSource
 import kr.putt.analysis.PreviewMapping
@@ -114,16 +117,10 @@ class PracticeController(private val ctx: Context, private val scope: CoroutineS
                 .onFailure { message = "카메라 준비 실패: ${it.message}"; phase = Phase.ERROR }.getOrNull()
         }
         recorder?.let { r ->
-            val rot = displayRotationDegrees()
+            val rot = displayRotationDegrees(ctx)
             r.orientationHint = (r.sensorOrientation() - rot + 360) % 360
         }
         if (mode == null) { message = "이 폰은 앱 내 고속 촬영을 지원하지 않습니다"; phase = Phase.ERROR }
-    }
-
-    private fun displayRotationDegrees(): Int {
-        val rot = if (Build.VERSION.SDK_INT >= 30) ctx.display?.rotation ?: 0
-        else @Suppress("DEPRECATION") (ctx.getSystemService(WindowManager::class.java).defaultDisplay.rotation)
-        return when (rot) { Surface.ROTATION_90 -> 90; Surface.ROTATION_180 -> 180; Surface.ROTATION_270 -> 270; else -> 0 }
     }
 
     fun attach(tv: TextureView, st: SurfaceTexture) {
@@ -134,22 +131,12 @@ class PracticeController(private val ctx: Context, private val scope: CoroutineS
     }
 
     private fun configureTransform(tv: TextureView, bw: Int, bh: Int) {
-        val rot = if (Build.VERSION.SDK_INT >= 30) ctx.display?.rotation ?: 0 else Surface.ROTATION_90
-        val w = tv.width.toFloat(); val h = tv.height.toFloat()
-        if (w == 0f || h == 0f) return
-        val matrix = Matrix()
-        val viewRect = RectF(0f, 0f, w, h)
-        val bufRect = RectF(0f, 0f, bh.toFloat(), bw.toFloat())
-        val cx = viewRect.centerX(); val cy = viewRect.centerY()
-        if (rot == Surface.ROTATION_90 || rot == Surface.ROTATION_270) {
-            bufRect.offset(cx - bufRect.centerX(), cy - bufRect.centerY())
-            matrix.setRectToRect(viewRect, bufRect, Matrix.ScaleToFit.FILL)
-            val s = max(h / bh, w / bw)
-            matrix.postScale(s, s, cx, cy)
-            matrix.postRotate(90f * (rot - 2), cx, cy)
-        } else if (rot == Surface.ROTATION_180) matrix.postRotate(180f, cx, cy)
-        tv.setTransform(matrix)
+        val so = recorder?.sensorOrientation() ?: 90
+        tv.post { applyPreviewTransform(tv, bw, bh, so, (displayRotationDegrees(ctx) + PreviewRotation.get(ctx)) % 360) }
     }
+
+    /** Rotate the preview 90° more (only the picture on screen; recording and analysis are unchanged). */
+    fun rotatePreview() { PreviewRotation.next(ctx); view?.let { reconfigure(it) } }
 
     fun reconfigure(tv: TextureView) { mode?.let { configureTransform(tv, it.size.width, it.size.height) } }
 
@@ -340,6 +327,9 @@ fun PracticeScreen(onOpen: (String) -> Unit, onBack: () -> Unit) {
             Row(Modifier.align(Alignment.BottomStart).padding(14.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 Button(onClick = { pc.setup() }, enabled = pc.phase != PracticeController.Phase.CALIBRATING && pc.mode != null) {
                     Text(if (pc.phase == PracticeController.Phase.ARMED) "다시 보정" else "준비 완료", fontSize = 16.sp)
+                }
+                OutlinedButton(onClick = { pc.rotatePreview() }, enabled = pc.phase != PracticeController.Phase.ARMED && pc.phase != PracticeController.Phase.CALIBRATING) {
+                    Text("화면 회전", color = Color.White)
                 }
                 OutlinedButton(onClick = { aeLock = !pc.aeLocked; pc.setAeLock(aeLock) }) {
                     Text(if (pc.aeLocked) "노출 고정됨" else "노출 고정", color = Color.White)

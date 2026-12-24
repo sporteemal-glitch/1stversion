@@ -176,3 +176,40 @@ class HighSpeedRecorder(
         thread.quitSafely()
     }
 }
+
+/**
+ * Makes a camera preview upright and undistorted in a TextureView.
+ * The camera already rotates its preview to be upright in the device's natural orientation and
+ * the view stretches it to fill; this undoes the stretch, rotates by the current display
+ * rotation, and fits the result (the view should have the preview's aspect ratio).
+ */
+fun applyPreviewTransform(tv: android.view.TextureView, bufW: Int, bufH: Int, sensorOrientation: Int, displayRotationDeg: Int) {
+    val vw = tv.width.toFloat(); val vh = tv.height.toFloat()
+    if (vw == 0f || vh == 0f) return
+    val cx = vw / 2; val cy = vh / 2
+    // preview size as the camera delivers it, upright in the natural orientation
+    val (cw, ch) = if (sensorOrientation % 180 == 90) bufH.toFloat() to bufW.toFloat() else bufW.toFloat() to bufH.toFloat()
+    val m = android.graphics.Matrix()
+    m.setScale(cw / vw, ch / vh, cx, cy)
+    m.postRotate(-displayRotationDeg.toFloat(), cx, cy)
+    val (rw, rh) = if (displayRotationDeg % 180 == 0) cw to ch else ch to cw
+    val s = minOf(vw / rw, vh / rh)
+    m.postScale(s, s, cx, cy)
+    tv.setTransform(m)
+}
+
+fun displayRotationDegrees(ctx: Context): Int {
+    val rot = if (Build.VERSION.SDK_INT >= 30) ctx.display?.rotation ?: 0
+    else @Suppress("DEPRECATION") (ctx.getSystemService(android.view.WindowManager::class.java).defaultDisplay.rotation)
+    return when (rot) { Surface.ROTATION_90 -> 90; Surface.ROTATION_180 -> 180; Surface.ROTATION_270 -> 270; else -> 0 }
+}
+
+/** Extra preview rotation chosen by the user (0/90/180/270), for devices where the automatic correction is off. */
+object PreviewRotation {
+    fun get(ctx: Context): Int = ctx.getSharedPreferences("settings", Context.MODE_PRIVATE).getInt("previewRot", 0)
+    fun next(ctx: Context): Int {
+        val v = (get(ctx) + 90) % 360
+        ctx.getSharedPreferences("settings", Context.MODE_PRIVATE).edit().putInt("previewRot", v).apply()
+        return v
+    }
+}
