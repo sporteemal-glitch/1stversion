@@ -172,6 +172,8 @@ class PreviewMonitor(c: Analyzer.Calibrated, private val map: PreviewMapping) {
     private var stableSince = 0L
     private var lastAtRest = 0L
     private var goneFrames = 0
+    private var nudge: DoubleArray? = null
+    private var nudgeSince = 0L
     /** Recording kept after the putt start for analysis. */
     var windowMs = 1300L
     private var seenMoving = false
@@ -195,22 +197,32 @@ class PreviewMonitor(c: Analyzer.Calibrated, private val map: PreviewMapping) {
         when (state) {
             State.WAIT_BALL -> {
                 // mat mode: anywhere on the mat, nearest the usual start spot
-                val b = find(search, if (pmask != null) 4000.0 else searchR)
+                val b = find(search, if (pmask != null) 4000.0 else searchR, centreOnly = pmask != null)
                 val r = rest
                 if (b != null && r != null && hypot(b[0] - r[0], b[1] - r[1]) < 0.4 * ballD) {
-                    if (now - stableSince > 500) { lastAtRest = now; set(State.READY, l) }
+                    if (now - stableSince > 1000) { lastAtRest = now; goneFrames = 0; nudge = null; set(State.READY, l) }
                 } else { rest = b; stableSince = now }
             }
             State.READY -> {
                 val r = rest!!
                 val b = find(r, 6 * ballD)
-                if (b != null && hypot(b[0] - r[0], b[1] - r[1]) < 0.5 * ballD) { lastAtRest = now; goneFrames = 0; return }
+                val d = b?.let { hypot(it[0] - r[0], it[1] - r[1]) } ?: Double.MAX_VALUE
+                if (d < 0.5 * ballD) { lastAtRest = now; goneFrames = 0; nudge = null; return }
+                if (b != null && d < 1.5 * ballD) {
+                    // moved a little: a nudge at address if it settles at the new spot, a putt if it goes on
+                    val n = nudge
+                    if (n != null && hypot(b[0] - n[0], b[1] - n[1]) < 0.3 * ballD) {
+                        if (now - nudgeSince > 300) { rest = b; lastAtRest = now; nudge = null }
+                    } else { nudge = b; nudgeSince = now }
+                    goneFrames = 0
+                    return
+                }
                 // A rolling ball is a blurred streak in the preview and is often not found at all, so the
                 // putt starts when the ball has left its rest spot (two frames in a row); the 240 fps
                 // recording follows the roll.
                 if (find(r, 0.6 * ballD) != null) { lastAtRest = now; goneFrames = 0; return }
                 if (++goneFrames < 2) return
-                startMs = lastAtRest; last = b; seenMoving = false; lastSeen = now; stillSince = now; startRest = r
+                startMs = lastAtRest; last = b; seenMoving = false; lastSeen = now; stillSince = now; startRest = r; nudge = null
                 set(State.MOVING, l)
             }
             State.MOVING -> {
@@ -251,7 +263,7 @@ class PreviewMonitor(c: Analyzer.Calibrated, private val map: PreviewMapping) {
         private set
 
     /** Brightest unsaturated blob of about ball size near (cu, cv), in preview pixels. */
-    private fun find(c: DoubleArray, rad: Double): DoubleArray? {
+    private fun find(c: DoubleArray, rad: Double, centreOnly: Boolean = false): DoubleArray? {
         val x0 = max(c[0] - rad, 0.0).toInt(); val y0 = max(c[1] - rad, 0.0).toInt()
         val x1 = min(c[0] + rad, bgr.cols().toDouble()).toInt(); val y1 = min(c[1] + rad, bgr.rows().toDouble()).toInt()
         val w = x1 - x0; val h = y1 - y0
@@ -308,6 +320,7 @@ class PreviewMonitor(c: Analyzer.Calibrated, private val map: PreviewMapping) {
                 ar < 0.45 -> "작음"
                 ar > 2.0 -> "큼"
                 md < cal.exclusionMm -> "기준점"
+                centreOnly && kotlin.math.abs(pp[1] / cal.scale) > 150.0 -> "가장자리"
                 else -> null
             }
             if (full && area >= 0.2 * expArea) notes.add(area to "(%d,%d) 크기%.2f 원%.2f 채움%.2f 기준%.0fmm %s".format(u.toInt(), v.toInt(), ar, asp, fill, md, why ?: "OK"))
