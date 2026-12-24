@@ -153,7 +153,25 @@ class PracticeController(private val ctx: Context, private val scope: CoroutineS
     /** Rotate the preview 90° more (only the picture on screen; recording and analysis are unchanged). */
     fun rotatePreview() { PreviewRotation.next(ctx); view?.let { reconfigure(it) } }
 
-    fun reconfigure(tv: TextureView) { mode?.let { configureTransform(tv, it.size.width, it.size.height) } }
+    fun reconfigure(tv: TextureView) {
+        mode?.let { configureTransform(tv, it.size.width, it.size.height) }
+        // the screen turned: the preview picture is now oriented differently -> match it to the video again
+        if (phase == Phase.ARMED || phase == Phase.TAPPING) { remapJob?.cancel(); remapJob = scope.launch { delay(800); remap() } }
+    }
+
+    private var remapJob: Job? = null
+
+    private suspend fun remap() {
+        val g = calibrated?.sampleGray ?: tapFrame?.first ?: return
+        val pv = grabPreview() ?: return
+        val pg = Mat(); Utils.bitmapToMat(pv, pg); Imgproc.cvtColor(pg, pg, Imgproc.COLOR_RGBA2GRAY)
+        val map = withContext(anaCtx) { PreviewMapping.find(g, pg) }
+        if (map.score < 0.4) { message = "화면 회전 후 영상 맞추기 실패 · [다시 보정]을 누르세요"; return }
+        if (phase == Phase.TAPPING) {
+            tapMap = map
+            val v = ArrayList(tapVideo); taps.clear(); tapVideo.clear(); v.forEach { addTap(it) }
+        } else calibrated?.let { monitor = PreviewMonitor(it, map); overlay = null }
+    }
 
     fun setAeLock(lock: Boolean) = recorder?.setAeLock(lock)
     val aeLocked get() = recorder?.aeLocked == true
@@ -255,6 +273,19 @@ class PracticeController(private val ctx: Context, private val scope: CoroutineS
         val uri = ctx.contentResolver.insert(android.provider.MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values) ?: return null
         ctx.contentResolver.openOutputStream(uri)?.use { it.write(buf.toArray()) }
         "사진/PuttMVP/$name"
+    }.getOrNull()
+
+    /** Copies a clip whose analysis failed to Movies/PuttMVP so it can be sent for diagnosis. */
+    private fun saveClip(f: File): String? = runCatching {
+        val name = "putt_${System.currentTimeMillis()}.mp4"
+        val values = android.content.ContentValues().apply {
+            put(android.provider.MediaStore.Video.Media.DISPLAY_NAME, name)
+            put(android.provider.MediaStore.Video.Media.MIME_TYPE, "video/mp4")
+            if (Build.VERSION.SDK_INT >= 29) put(android.provider.MediaStore.Video.Media.RELATIVE_PATH, "Movies/PuttMVP")
+        }
+        val uri = ctx.contentResolver.insert(android.provider.MediaStore.Video.Media.EXTERNAL_CONTENT_URI, values) ?: return null
+        ctx.contentResolver.openOutputStream(uri)?.use { out -> f.inputStream().use { it.copyTo(out) } }
+        "동영상/PuttMVP/$name"
     }.getOrNull()
 
     private fun addTap(v: DoubleArray) {
@@ -370,8 +401,11 @@ class PracticeController(private val ctx: Context, private val scope: CoroutineS
                 val sec = (SystemClock.elapsedRealtime() - t0) / 1000.0
                 if (res.putts.isNotEmpty()) {
                     sessions.add(0, Store.save(ctx, f.name, res, sec))
-                    message = "분석 ${"%.1f".format(sec)}초"
-                } else message = "퍼트를 인식하지 못했습니다 (볼을 다시 놓고 퍼트하세요)"
+                    message = "저장됨 · 분析 ${"%.1f".format(sec)}초"
+                } else {
+                    val saved = withContext(anaCtx) { saveClip(f) }
+                    message = "퍼트를 인식하지 못했습니다 (볼을 다시 놓고 퍼트하세요)" + (saved?.let { " · 영상 저장: $it" } ?: "")
+                }
             } catch (e: Exception) {
                 message = "분석 실패: ${e.message}"
             } finally {
@@ -408,8 +442,7 @@ fun PracticeScreen(onOpen: (String) -> Unit, onBack: () -> Unit) {
     // keep the orientation the phone is in while practising: the preview-to-video match depends on it
     val activity = ctx as? Activity
     DisposableEffect(Unit) {
-        activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_LOCKED
-        onDispose { pc.close(); activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED }
+        onDispose { pc.close() }
     }
     var aeLock by remember { mutableStateOf(false) }
     val portrait = LocalConfiguration.current.orientation == Configuration.ORIENTATION_PORTRAIT

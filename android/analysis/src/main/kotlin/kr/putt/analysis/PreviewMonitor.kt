@@ -217,6 +217,9 @@ class PreviewMonitor(c: Analyzer.Calibrated, private val map: PreviewMapping) {
         mask.create(h, w, CvType.CV_8U)
         mask.put(0, 0, ByteArray(w * h) { if (white[it] > thr && on(it)) 1 else 0 })
         // cut thin white lines (aim lines on mats) off the ball
+        // close gaps left by printed stripes on the ball, then cut thin lines off
+        val kc = (max(3.0, 0.25 * ballD).toInt()) or 1
+        Imgproc.morphologyEx(mask, mask, Imgproc.MORPH_CLOSE, Imgproc.getStructuringElement(Imgproc.MORPH_ELLIPSE, org.opencv.core.Size(kc.toDouble(), kc.toDouble())))
         val k = (max(3.0, 0.45 * ballD).toInt()) or 1
         Imgproc.morphologyEx(mask, mask, Imgproc.MORPH_OPEN, Imgproc.getStructuringElement(Imgproc.MORPH_ELLIPSE, org.opencv.core.Size(k.toDouble(), k.toDouble())))
         val n = Imgproc.connectedComponentsWithStats(mask, labels, stats, cents, 8, CvType.CV_32S)

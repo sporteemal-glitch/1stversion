@@ -78,7 +78,11 @@ class BallDetector(private val cal: PlaneCalibration) {
         // cut thin white lines (aim lines on mats) off the ball
         run {
             val pc = cal.pixelToPlane(cu, cv)
-            val k = (max(3.0, 0.45 * cal.ballPxDiameter(pc[0], pc[1])).toInt()) or 1
+            val bd = cal.ballPxDiameter(pc[0], pc[1])
+            // close gaps left by printed stripes on the ball, then cut thin lines off
+            val kc = (max(3.0, 0.25 * bd).toInt()) or 1
+            Imgproc.morphologyEx(mask, mask, Imgproc.MORPH_CLOSE, Imgproc.getStructuringElement(Imgproc.MORPH_ELLIPSE, org.opencv.core.Size(kc.toDouble(), kc.toDouble())))
+            val k = (max(3.0, 0.45 * bd).toInt()) or 1
             Imgproc.morphologyEx(mask, mask, Imgproc.MORPH_OPEN, Imgproc.getStructuringElement(Imgproc.MORPH_ELLIPSE, org.opencv.core.Size(k.toDouble(), k.toDouble())))
         }
         val n = Imgproc.connectedComponentsWithStats(mask, labels, stats, cents, 8, CvType.CV_32S)
@@ -109,7 +113,7 @@ class BallDetector(private val cal: PlaneCalibration) {
             var sw = 0.0; var sx = 0.0; var sy = 0.0
             for (yy in by until by + bh.toInt()) for (xx in bx until bx + bw.toInt()) {
                 val k = yy * w + xx
-                if (lab[k] == i) { val wt = white[k].toDouble(); sw += wt; sx += wt * xx; sy += wt * yy }
+                if (lab[k] == i) { val wt = max(white[k].toDouble(), thr); sw += wt; sx += wt * xx; sy += wt * yy }
             }
             val hu = sx / sw + x0
             val hv = sy / sw + y0
