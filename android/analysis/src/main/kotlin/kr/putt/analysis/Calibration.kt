@@ -86,6 +86,9 @@ class PlaneCalibration private constructor(
         return doubleArrayOf(fx * p.x / p.z + cx, fy * p.y / p.z + cy)
     }
 
+    /** +1 if (n x ex) = ey for this frame (n toward the camera), else -1. */
+    fun handedness(): Double = if (((n cross ex) dot ey) > 0) 1.0 else -1.0
+
     /** Expected ball diameter in pixels at plane position (x, y). */
     fun ballPxDiameter(x: Double, y: Double): Double {
         val p = origin + ex * (x / scale) + ey * (y / scale) + n * BALL_R

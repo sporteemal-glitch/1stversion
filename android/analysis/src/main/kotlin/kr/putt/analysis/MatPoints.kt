@@ -108,7 +108,7 @@ object MatPoints {
 
 /** Calibration from four image points with known plane positions (mm); focal length as for the markers. */
 fun PlaneCalibration.Companion.fromPoints(
-    px: Map<Int, DoubleArray>, layout: MatLayout, width: Int, height: Int, cfg: AnalysisConfig,
+    px: Map<Int, DoubleArray>, layout: MatLayout, width: Int, height: Int, cfg: AnalysisConfig, check: Boolean = true,
 ): PlaneCalibration {
     val xy = layout.planeXY()
     val f = cfg.focalPx ?: (0.651 * width)
@@ -127,6 +127,129 @@ fun PlaneCalibration.Companion.fromPoints(
     // reprojection check
     val cal = create(f, f, cx, cy, origin, col(0), col(1), n, xy, abs(origin dot n), 1.0, 1.0, exclusionMm = 40.0)
     val err = (0..3).maxOf { i -> val p = xy.getValue(i); val q = cal.planeToPixel(p[0], p[1]); hypot(q[0] - px.getValue(i)[0], q[1] - px.getValue(i)[1]) }
-    if (err > 15) throw AnalysisException("기준점 위치와 입력한 거리가 맞지 않습니다 (오차 ${"%.0f".format(err)} px). 거리 값과 점 순서를 확인하세요")
+    if (check && err > 15) throw AnalysisException("기준점 위치와 입력한 거리가 맞지 않습니다 (오차 ${"%.0f".format(err)} px). 거리 값과 점 순서를 확인하세요")
     return cal
+}
+
+/** A detected mat rectangle: corner pixels already labelled 0..3, plus its fit. */
+class MatQuad(val px: Map<Int, DoubleArray>, val errPx: Double, val cal: PlaneCalibration)
+
+object MatAuto {
+    /** Centres of printed rings: concentric ellipse fits over the whole grey frame. [x, y, rings, size] */
+    fun rings(gray: Mat): List<DoubleArray> {
+        val blur = Mat(); Imgproc.GaussianBlur(gray, blur, Size(3.0, 3.0), 0.0)
+        val edges = Mat(); Imgproc.Canny(blur, edges, 25.0, 75.0)
+        val contours = ArrayList<MatOfPoint>()
+        Imgproc.findContours(edges, contours, Mat(), Imgproc.RETR_LIST, Imgproc.CHAIN_APPROX_NONE)
+        val maxD = gray.cols() * 0.09
+        val es = ArrayList<DoubleArray>()
+        for (c in contours) {
+            if (c.rows() < 16) continue
+            val pts = c.toArray()
+            val r = Imgproc.fitEllipse(MatOfPoint2f(*pts))
+            val ma = max(r.size.width, r.size.height); val mi = min(r.size.width, r.size.height)
+            if (mi < 5 || ma > maxD || mi / ma < 0.15) continue
+            if (pts.size < 0.6 * Math.PI * (ma + mi) / 2) continue
+            // fit quality: points on the ellipse
+            val th = Math.toRadians(r.angle); val ct = Math.cos(th); val st = Math.sin(th)
+            var bad = 0
+            for (p in pts) {
+                val dx = p.x - r.center.x; val dy = p.y - r.center.y
+                val xr = dx * ct + dy * st; val yr = -dx * st + dy * ct
+                val q = sqrt((xr / (r.size.width / 2)).let { it * it } + (yr / (r.size.height / 2)).let { it * it })
+                if (abs(q - 1) > 0.12) bad++
+            }
+            if (bad > 0.15 * pts.size) continue
+            es.add(doubleArrayOf(r.center.x, r.center.y, ma))
+        }
+        // concentric clusters
+        val used = BooleanArray(es.size)
+        val out = ArrayList<DoubleArray>()
+        for (i in es.indices) {
+            if (used[i]) continue
+            val g = es.indices.filter { !used[it] && hypot(es[it][0] - es[i][0], es[it][1] - es[i][1]) < 4.0 }
+            g.forEach { used[it] = true }
+            out.add(doubleArrayOf(g.map { es[it][0] }.average(), g.map { es[it][1] }.average(), g.size.toDouble(), g.maxOf { es[it][2] }))
+        }
+        return out.sortedByDescending { it[2] * 1000 + it[3] }
+    }
+
+    /**
+     * Rectangles of four ring centres that fit [layout] (labelled so that 0–1 is a long side),
+     * best first. [dirHint] (video-pixel vector) chooses which end is the target side.
+     */
+    fun quads(gray: Mat, layout: MatLayout, cfg: AnalysisConfig, dirHint: DoubleArray? = null, maxErr: Double = 12.0): List<MatQuad> {
+        val cand = rings(gray).take(20)
+        val w = gray.cols(); val h = gray.rows()
+        val res = ArrayList<MatQuad>()
+        val n = cand.size
+        for (a in 0 until n) for (b in a + 1 until n) for (c in b + 1 until n) for (d in c + 1 until n) {
+            val ps = listOf(cand[a], cand[b], cand[c], cand[d])
+            val cyc = convexOrder(ps) ?: continue
+            // area sanity
+            if (polyArea(cyc) < w * h * 0.002) continue
+            var best: MatQuad? = null
+            // a rectangle's symmetries fit equally: only which pair of sides is long matters
+            for (s in 0 until 2) {
+                val o = (0 until 4).map { cyc[(s + it) % 4] }
+                val px = (0..3).associateWith { doubleArrayOf(o[it][0], o[it][1]) }
+                val cal = runCatching { PlaneCalibration.fromPoints(px, layout, w, h, cfg, check = false) }.getOrNull() ?: continue
+                val err = (0..3).maxOf { i -> val p = cal.markerXY.getValue(i); val q = cal.planeToPixel(p[0], p[1]); hypot(q[0] - px.getValue(i)[0], q[1] - px.getValue(i)[1]) }
+                if (err > maxErr || cal.cameraHeightMm < 300 || cal.cameraHeightMm > 3000) continue
+                // printed circles are the same size: their physical sizes must agree
+                val phys = (0..3).map { i -> val p = cal.markerXY.getValue(i); o[i][3] / cal.ballPxDiameter(p[0], p[1]) }
+                if (phys.max() / phys.min() > 2.2) continue
+                val score = err - 1.5 * o.sumOf { min(it[2], 3.0) }
+                if (best == null || score < best.errPx) best = MatQuad(px, score, cal)
+            }
+            best?.let { res.add(orient(it, layout, cfg, w, h, dirHint)) }
+        }
+        val cx = w / 2.0; val cy = h / 2.0
+        fun centreDist(q: MatQuad) = q.px.values.let { v -> hypot(v.map { it[0] }.average() - cx, v.map { it[1] }.average() - cy) } / w
+        return res.sortedBy { it.errPx + centreDist(it) * 4 }
+    }
+
+    /**
+     * Relabels a fitted quad: x toward the target (end chosen by [dirHint], else image -x),
+     * y toward the golfer of a right-handed player (target on the golfer's left), 0 = rear golfer-side corner.
+     */
+    fun orient(q: MatQuad, layout: MatLayout, cfg: AnalysisConfig, w: Int, h: Int, dirHint: DoubleArray?): MatQuad {
+        val c = q.cal
+        val rearMid = mid(q.px.getValue(0), q.px.getValue(3)); val frontMid = mid(q.px.getValue(1), q.px.getValue(2))
+        val img = doubleArrayOf(frontMid[0] - rearMid[0], frontMid[1] - rearMid[1])
+        val hint = dirHint ?: doubleArrayOf(-1.0, 0.0)
+        val flipX = img[0] * hint[0] + img[1] * hint[1] < 0
+        // plane coordinates of the corners in the current frame
+        val xy = (0..3).associateWith { val p = q.px.getValue(it); c.pixelToPlane(p[0], p[1], 0.0) }
+        val sx = if (flipX) -1.0 else 1.0
+        // golfer side: y' = n_up x ex'. In the calibration frame (ex, ey, n toward camera) n x ex = ey.
+        val sy = c.handedness() * sx
+        val keyed = (0..3).map { i -> Triple(i, xy.getValue(i)[0] * sx, xy.getValue(i)[1] * sy) }
+        val minX = keyed.sortedBy { it.second }
+        val rear = minX.take(2); val front = minX.drop(2)
+        val p0 = rear.maxBy { it.third }.first; val p3 = rear.minBy { it.third }.first
+        val p1 = front.maxBy { it.third }.first; val p2 = front.minBy { it.third }.first
+        val px = mapOf(0 to q.px.getValue(p0), 1 to q.px.getValue(p1), 2 to q.px.getValue(p2), 3 to q.px.getValue(p3))
+        val cal = PlaneCalibration.fromPoints(px, layout, w, h, cfg, check = false)
+        return MatQuad(px, q.errPx, cal)
+    }
+
+    private fun mid(p: DoubleArray, q: DoubleArray) = doubleArrayOf((p[0] + q[0]) / 2, (p[1] + q[1]) / 2)
+
+    private fun polyArea(p: List<DoubleArray>): Double =
+        abs((p.indices).sumOf { val a = p[it]; val b = p[(it + 1) % p.size]; a[0] * b[1] - b[0] * a[1] }) / 2
+
+    /** The four points in convex cyclic order, or null if one lies inside the others. */
+    private fun convexOrder(ps: List<DoubleArray>): List<DoubleArray>? {
+        val cx = ps.map { it[0] }.average(); val cy = ps.map { it[1] }.average()
+        val o = ps.sortedBy { Math.atan2(it[1] - cy, it[0] - cx) }
+        var sign = 0
+        for (i in 0 until 4) {
+            val a = o[i]; val b = o[(i + 1) % 4]; val c = o[(i + 2) % 4]
+            val cr = (b[0] - a[0]) * (c[1] - b[1]) - (b[1] - a[1]) * (c[0] - b[0])
+            val s = if (cr > 0) 1 else -1
+            if (sign == 0) sign = s else if (s != sign) return null
+        }
+        return o
+    }
 }

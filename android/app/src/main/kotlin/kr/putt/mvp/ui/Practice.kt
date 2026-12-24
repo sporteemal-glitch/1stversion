@@ -73,6 +73,9 @@ import kr.putt.mvp.MediaCodecFrameSource
 import kr.putt.analysis.PreviewMapping
 import kr.putt.analysis.PreviewMonitor
 import kr.putt.analysis.MatPoints
+import kr.putt.analysis.MatAuto
+import kr.putt.analysis.MatQuad
+import org.opencv.imgcodecs.Imgcodecs
 import kr.putt.analysis.PlaneCalibration
 import kr.putt.analysis.fromPoints
 import kr.putt.mvp.Session
@@ -183,14 +186,15 @@ class PracticeController(private val ctx: Context, private val scope: CoroutineS
                     val map = withContext(anaCtx) { PreviewMapping.find(fr.first, pg) }
                     if (map.score < 0.4) throw IllegalStateException("미리보기와 녹화 영상을 맞추지 못했습니다 (일치도 ${"%.2f".format(map.score)})")
                     tapFrame = fr; tapMap = map
-                    tapVideo.clear(); taps.clear()
-                    // phone not moved since last time: find the circles again near the previous points
-                    Settings.lastTaps(ctx)?.let { prev ->
-                        val found = withContext(anaCtx) { (0..3).map { MatPoints.refineCircle(fr.first, prev.getValue(it)[0], prev.getValue(it)[1], 30) } }
-                        if (found.withIndex().all { (i, q) -> q != null && hypot(q[0] - prev.getValue(i)[0], q[1] - prev.getValue(i)[1]) < 25 }) found.forEach { addTap(it!!) }
-                    }
+                    tapVideo.clear(); taps.clear(); quads = emptyList(); quadIdx = 0
                     phase = Phase.TAPPING
-                    message = if (taps.size == 4) "이전 위치에서 원 4개를 다시 찾았습니다. 맞으면 [확인]" else null
+                    message = "매트 원 찾는 중…"
+                    quads = withContext(anaCtx) { MatAuto.quads(fr.first, Settings.matLayout(ctx), Settings.load(ctx), Settings.dirHint(ctx)) }
+                    if (quads.isNotEmpty()) { showQuad(0); message = "원 4개를 자동으로 찾았습니다. 노란 사각형과 화살표(목표 방향)가 맞으면 [확인]" }
+                    else {
+                        val saved = saveDiagnostic(fr.first)
+                        message = "원 4개를 자동으로 찾지 못했습니다. 원 가운데를 0→1→2→3 순서로 눌러 주세요" + (saved?.let { " (진단 사진 저장: $it)" } ?: "")
+                    }
                     return@launch
                 }
                 val c = withContext(anaCtx) { Analyzer(Settings.load(ctx)).calibrate { MediaCodecFrameSource(ctx, Uri.fromFile(f)) } }
@@ -204,6 +208,55 @@ class PracticeController(private val ctx: Context, private val scope: CoroutineS
         }
     }
 
+    /** Auto-detected rectangles, best first. */
+    var quads by mutableStateOf<List<MatQuad>>(emptyList())
+    var quadIdx by mutableIntStateOf(0)
+    val auto get() = quads.isNotEmpty() && tapVideo.size == 4 && quadIdx >= 0
+
+    private fun showQuad(i: Int) {
+        quadIdx = i; tapVideo.clear(); taps.clear()
+        val q = quads[i]
+        (0..3).forEach { addTap(q.px.getValue(it)) }
+    }
+
+    fun nextQuad() { if (quads.size > 1) showQuad((quadIdx + 1) % quads.size) }
+
+    /** Swap which end of the rectangle is the target side. */
+    fun flipDirection() {
+        val fr = tapFrame ?: return
+        if (tapVideo.size != 4) return
+        val px = (0..3).associateWith { tapVideo[it] }
+        val rear = mid(px.getValue(0), px.getValue(3)); val front = mid(px.getValue(1), px.getValue(2))
+        val hint = doubleArrayOf(rear[0] - front[0], rear[1] - front[1])
+        scope.launch {
+            try {
+                val cal = withContext(anaCtx) { PlaneCalibration.fromPoints(px, Settings.matLayout(ctx), fr.second, fr.third, Settings.load(ctx), check = false) }
+                val q = withContext(anaCtx) { MatAuto.orient(MatQuad(px, 0.0, cal), Settings.matLayout(ctx), Settings.load(ctx), fr.second, fr.third, hint) }
+                tapVideo.clear(); taps.clear(); (0..3).forEach { addTap(q.px.getValue(it)) }
+            } catch (e: Exception) { message = e.message }
+        }
+    }
+
+    /** Switch to tapping the four circles by hand. */
+    fun manual() { quadIdx = -1; tapVideo.clear(); taps.clear(); message = "원 가운데를 0→1→2→3 순서로 누르세요" }
+
+    private fun mid(p: DoubleArray, q: DoubleArray) = doubleArrayOf((p[0] + q[0]) / 2, (p[1] + q[1]) / 2)
+
+    /** Saves the frame used for the mat search to Pictures/PuttMVP so it can be sent for diagnosis. */
+    private fun saveDiagnostic(gray: Mat): String? = runCatching {
+        val buf = org.opencv.core.MatOfByte()
+        Imgcodecs.imencode(".jpg", gray, buf)
+        val name = "mat_${System.currentTimeMillis()}.jpg"
+        val values = android.content.ContentValues().apply {
+            put(android.provider.MediaStore.Images.Media.DISPLAY_NAME, name)
+            put(android.provider.MediaStore.Images.Media.MIME_TYPE, "image/jpeg")
+            if (Build.VERSION.SDK_INT >= 29) put(android.provider.MediaStore.Images.Media.RELATIVE_PATH, "Pictures/PuttMVP")
+        }
+        val uri = ctx.contentResolver.insert(android.provider.MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values) ?: return null
+        ctx.contentResolver.openOutputStream(uri)?.use { it.write(buf.toArray()) }
+        "사진/PuttMVP/$name"
+    }.getOrNull()
+
     private fun addTap(v: DoubleArray) {
         tapVideo.add(v)
         taps.add(tapMap!!.toPreview(v[0], v[1]))
@@ -211,7 +264,7 @@ class PracticeController(private val ctx: Context, private val scope: CoroutineS
 
     /** A tap on the preview at preview-bitmap pixels (x, y): snapped to the printed circle nearby. */
     fun tap(x: Double, y: Double) {
-        if (phase != Phase.TAPPING || taps.size >= 4) return
+        if (phase != Phase.TAPPING || taps.size >= 4 || quads.isNotEmpty() && quadIdx >= 0) return
         val map = tapMap ?: return
         val fr = tapFrame ?: return
         val v = map.toVideo(x, y)
@@ -234,10 +287,12 @@ class PracticeController(private val ctx: Context, private val scope: CoroutineS
             try {
                 val pts = (0..3).associateWith { tapVideo[it] }
                 val cal = withContext(anaCtx) { PlaneCalibration.fromPoints(pts, Settings.matLayout(ctx), fr.second, fr.third, Settings.load(ctx)) }
-                Settings.saveTaps(ctx, pts)
+                val rear = mid(pts.getValue(0), pts.getValue(3)); val front = mid(pts.getValue(1), pts.getValue(2))
+                Settings.saveDirHint(ctx, doubleArrayOf(front[0] - rear[0], front[1] - rear[1]))
                 arm(Analyzer.Calibrated(cal, emptyMap(), fr.first, fr.second, fr.third), map)
             } catch (e: Exception) {
-                message = e.message ?: e.toString()
+                val saved = saveDiagnostic(fr.first)
+                message = (e.message ?: e.toString()) + (saved?.let { " (진단 사진 저장: $it)" } ?: "")
             }
         }
     }
@@ -393,6 +448,13 @@ fun PracticeScreen(onOpen: (String) -> Unit, onBack: () -> Unit) {
                         if (pc.taps.size == 4) {
                             val o = listOf(0, 1, 2, 3, 0).map { pc.taps[it] }.map { Offset((it[0] * sx).toFloat(), (it[1] * sy).toFloat()) }
                             for (k in 0 until 4) drawLine(Color(0xFFFFC107), o[k], o[k + 1], 3f)
+                            // target direction arrow: rear-edge midpoint -> front-edge midpoint
+                            val r = (o[0] + o[3]) / 2f; val f = (o[1] + o[2]) / 2f
+                            val d = f - r; val len = d.getDistance().coerceAtLeast(1f); val u = d / len
+                            val tip = f + u * 40f; val nrm = Offset(-u.y, u.x)
+                            drawLine(Color(0xFF00E676), r, tip, 6f)
+                            drawLine(Color(0xFF00E676), tip, tip - u * 30f + nrm * 18f, 6f)
+                            drawLine(Color(0xFF00E676), tip, tip - u * 30f - nrm * 18f, 6f)
                         }
                     }
                 }
@@ -404,7 +466,7 @@ fun PracticeScreen(onOpen: (String) -> Unit, onBack: () -> Unit) {
                 Spacer(Modifier.height(6.dp))
                 val status = when (pc.phase) {
                     PracticeController.Phase.PREVIEW -> if (Settings.matMode(ctx)) "매트 기준 원 4개가 화면에 모두 보이게 놓고 [준비 완료]를 누르세요" else "마커 4장과 볼이 화면에 모두 보이게 놓고 [준비 완료]를 누르세요"
-                    PracticeController.Phase.TAPPING -> if (pc.taps.size < 4) "${pc.taps.size}번 원 가운데를 누르세요 · " + TAP_HINT[pc.taps.size] else "원 4개 확인 후 [확인]"
+                    PracticeController.Phase.TAPPING -> if (pc.taps.size < 4) "${pc.taps.size}번 원 가운데를 누르세요 · " + TAP_HINT[pc.taps.size] else "사각형과 목표 방향(초록 화살표) 확인 후 [확인]"
                     PracticeController.Phase.CALIBRATING -> "마커 인식 중…"
                     PracticeController.Phase.ERROR -> "오류"
                     PracticeController.Phase.ARMED -> when (pc.monitorState) {
@@ -421,7 +483,10 @@ fun PracticeScreen(onOpen: (String) -> Unit, onBack: () -> Unit) {
             }
             if (pc.phase == PracticeController.Phase.TAPPING) Row(Modifier.align(Alignment.BottomStart).padding(14.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 Button(onClick = { pc.confirmTaps() }, enabled = pc.taps.size == 4) { Text("확인", fontSize = 16.sp) }
-                OutlinedButton(onClick = { pc.undoTap() }, enabled = pc.taps.isNotEmpty()) { Text("되돌리기", color = Color.White) }
+                OutlinedButton(onClick = { pc.flipDirection() }, enabled = pc.taps.size == 4) { Text("방향 바꾸기", color = Color.White) }
+                if (pc.quads.size > 1 && pc.quadIdx >= 0) OutlinedButton(onClick = { pc.nextQuad() }) { Text("다른 위치 (${pc.quadIdx + 1}/${pc.quads.size})", color = Color.White) }
+                if (pc.quads.isNotEmpty() && pc.quadIdx >= 0) OutlinedButton(onClick = { pc.manual() }) { Text("직접 지정", color = Color.White) }
+                else OutlinedButton(onClick = { pc.undoTap() }, enabled = pc.taps.isNotEmpty()) { Text("되돌리기", color = Color.White) }
                 OutlinedButton(onClick = { pc.setup() }) { Text("다시 촬영", color = Color.White) }
             } else Row(Modifier.align(Alignment.BottomStart).padding(14.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 Button(onClick = { pc.setup() }, enabled = pc.phase != PracticeController.Phase.CALIBRATING && pc.mode != null) {

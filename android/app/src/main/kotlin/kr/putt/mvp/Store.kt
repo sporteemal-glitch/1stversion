@@ -110,16 +110,14 @@ object Settings {
         return MatLayout(v[0] ?: 350.0, v[1] ?: 350.0, v[2] ?: 450.0, v[3] ?: 450.0, v[4])
     }
 
-    /** Last tapped points (video pixels) for re-use when the phone has not moved. */
-    fun lastTaps(ctx: Context): Map<Int, DoubleArray>? {
-        val s = ctx.getSharedPreferences(P, Context.MODE_PRIVATE).getString("matTaps", null) ?: return null
-        val n = s.split(",").mapNotNull { it.toDoubleOrNull() }
-        return if (n.size == 8) (0..3).associateWith { doubleArrayOf(n[2 * it], n[2 * it + 1]) } else null
+    /** Target direction in video pixels (rear -> front of the mat rectangle), last confirmed. */
+    fun dirHint(ctx: Context): DoubleArray? {
+        val n = ctx.getSharedPreferences(P, Context.MODE_PRIVATE).getString("matDir", null)?.split(",")?.mapNotNull { it.toDoubleOrNull() }
+        return if (n != null && n.size == 2) n.toDoubleArray() else null
     }
 
-    fun saveTaps(ctx: Context, p: Map<Int, DoubleArray>) {
-        ctx.getSharedPreferences(P, Context.MODE_PRIVATE).edit()
-            .putString("matTaps", (0..3).joinToString(",") { "${p.getValue(it)[0]},${p.getValue(it)[1]}" }).apply()
+    fun saveDirHint(ctx: Context, d: DoubleArray) {
+        ctx.getSharedPreferences(P, Context.MODE_PRIVATE).edit().putString("matDir", "${d[0]},${d[1]}").apply()
     }
 
     fun raw(ctx: Context): Map<String, String> {
