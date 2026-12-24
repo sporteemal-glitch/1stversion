@@ -50,6 +50,11 @@ fun main(args: Array<String>) {
             p.trackedDistanceMm, p.stoppedInView, p.totalDistanceMm?.let { "%.0f".format(it) }, p.fitRmsMm, p.ballPx, p.track.size))
         val last = p.track.last()
         println("  last point t=%.3f x=%.0f y=%.0f px=(%.0f,%.0f) at clip time %.3f".format(last.tSec, last.xMm, last.yMm, last.u, last.v, p.impactTimeSec + last.tSec))
+        if (System.getenv("PROFILE") != null) {
+            println("  profile (mm, m/s): " + p.speedProfile.joinToString(" ") { "%.0f:%.3f".format(it[0], it[1]) })
+            println("  track t,d: " + p.track.joinToString(" ") { "%.4f:%.0f".format(it.tSec, it.dMm) })
+            println("  trackpx: " + p.track.joinToString(" ") { "%.5f:%.2f:%.2f".format(it.tSec + p.impactTimeSec, it.u, it.v) })
+        }
         println("  entry@1.8m %s".format(Metrics.speedAt(p, 1800.0)))
     }
 }
