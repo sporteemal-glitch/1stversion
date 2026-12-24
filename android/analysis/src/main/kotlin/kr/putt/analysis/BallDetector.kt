@@ -71,7 +71,9 @@ class BallDetector(private val cal: PlaneCalibration) {
             var i = 0
             while (i < white.size) { if (on(i)) ws.add(white[i].toDouble()); i += 3 }
         }
-        val thr = max(1.08, 1.35 * median(ws))
+        // relative to the brightest pixels too: on dark mats the green panels are 'whiter' than the median
+        val top = ws.sorted().let { it[(it.size * 0.995).toInt().coerceAtMost(it.size - 1)] }
+        val thr = maxOf(1.08, 1.35 * median(ws), 0.6 * top)
         val mb = ByteArray(w * h) { if (white[it] > thr && on(it)) 1 else 0 }
         mask.create(h, w, CvType.CV_8U)
         mask.put(0, 0, mb)

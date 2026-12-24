@@ -263,7 +263,8 @@ class PreviewMonitor(c: Analyzer.Calibrated, private val map: PreviewMapping) {
             (v / medV * (1.0 - s / 255.0)).toFloat()
         }
         val sorted = white.filterIndexed { k, _ -> on(k) }.toFloatArray().also { it.sort() }
-        val thr = max(1.08f, 1.35f * sorted[sorted.size / 2])
+        // relative to the brightest pixels too: on dark mats the green panels are 'whiter' than the median
+        val thr = maxOf(1.08f, 1.35f * sorted[sorted.size / 2], 0.6f * sorted[(sorted.size * 0.995).toInt().coerceAtMost(sorted.size - 1)])
         mask.create(h, w, CvType.CV_8U)
         mask.put(0, 0, ByteArray(w * h) { if (white[it] > thr && on(it)) 1 else 0 })
         // cut thin white lines (aim lines on mats) off the ball

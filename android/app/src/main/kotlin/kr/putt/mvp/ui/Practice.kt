@@ -514,7 +514,7 @@ fun PracticeScreen(onOpen: (String) -> Unit, onBack: () -> Unit) {
                     // ball size on screen: length of a bitmap segment of length d after the view transform
                     fun r(p: DoubleArray, k: Double): Float = (pc.bitmapToView(p[0] + k * d, p[1], size.width, size.height) - pc.bitmapToView(p[0], p[1], size.width, size.height)).getDistance()
                     drawCircle(Color.White.copy(alpha = 0.35f), r(search, 6.0), pc.bitmapToView(search[0], search[1], size.width, size.height), style = Stroke(2f))
-                    ball?.let { drawCircle(Color(0xFF00E676), r(it, 1.0).coerceAtLeast(8f), pc.bitmapToView(it[0], it[1], size.width, size.height), style = Stroke(4f)) }
+                    ball?.let { drawCircle(Color(0xFF00E676), r(it, 0.6).coerceAtLeast(8f), pc.bitmapToView(it[0], it[1], size.width, size.height), style = Stroke(4f)) }
                 }
                 if (pc.phase == PracticeController.Phase.TAPPING) {
                     val paint = remember { android.graphics.Paint().apply { color = android.graphics.Color.WHITE; textSize = 44f; isFakeBoldText = true; setShadowLayer(6f, 0f, 0f, android.graphics.Color.BLACK) } }
