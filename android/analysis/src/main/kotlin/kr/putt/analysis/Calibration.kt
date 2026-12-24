@@ -72,7 +72,38 @@ class PlaneCalibration private constructor(
     val scaleFromTape: Double?,
     /** Ball candidates closer than this (mm) to a reference point are ignored (white marker paper). */
     val exclusionMm: Double = 200.0,
+    /** Mat mode: half width (mm) of the mat around the centre line; ball search stays inside it. */
+    val matHalfWidthMm: Double? = null,
 ) {
+    /** Image polygon (convex hull) of the mat strip |y| <= matHalfWidthMm, or null. */
+    fun matPolygon(w: Int, h: Int): List<DoubleArray>? {
+        val hw = matHalfWidthMm ?: return null
+        val pts = ArrayList<org.opencv.core.Point>()
+        var x = -1500.0
+        while (x <= 6000.0) {
+            for (y in doubleArrayOf(-hw, hw)) {
+                val pc = origin + ex * (x / scale) + ey * (y / scale)
+                if (pc.z <= 1.0) continue
+                val q = planeToPixel(x, y)
+                if (q[0] > -0.5 * w && q[0] < 1.5 * w && q[1] > -0.5 * h && q[1] < 1.5 * h) pts.add(org.opencv.core.Point(q[0], q[1]))
+            }
+            x += 50.0
+        }
+        if (pts.size < 3) return null
+        val hull = org.opencv.core.MatOfInt()
+        org.opencv.imgproc.Imgproc.convexHull(org.opencv.core.MatOfPoint(*pts.toTypedArray()), hull)
+        return hull.toArray().map { doubleArrayOf(pts[it].x, pts[it].y) }
+    }
+
+    /** Filled mask (255 inside the mat strip) of size w x h, or null outside mat mode. */
+    fun matMask(w: Int, h: Int, map: (DoubleArray) -> DoubleArray = { it }): Mat? {
+        val poly = matPolygon(w, h) ?: return null
+        val m = Mat.zeros(h, w, CvType.CV_8U)
+        val mp = poly.map { map(it) }
+        org.opencv.imgproc.Imgproc.fillConvexPoly(m, org.opencv.core.MatOfPoint(*mp.map { org.opencv.core.Point(it[0], it[1]) }.toTypedArray()), org.opencv.core.Scalar(255.0))
+        return m
+    }
+
     /** Pixel -> plane coordinates (mm) of a point at height [z] mm above the mat. */
     fun pixelToPlane(u: Double, v: Double, z: Double = BALL_R): DoubleArray {
         val r = V3((u - cx) / fx, (v - cy) / fy, 1.0)
@@ -104,7 +135,8 @@ class PlaneCalibration private constructor(
         internal fun create(
             fx: Double, fy: Double, cx: Double, cy: Double, origin: V3, ex: V3, ey: V3, n: V3,
             markerXY: Map<Int, DoubleArray>, cameraHeightMm: Double, scale: Double, scaleFromTape: Double?, exclusionMm: Double,
-        ) = PlaneCalibration(fx, fy, cx, cy, origin, ex, ey, n, markerXY, cameraHeightMm, scale, scaleFromTape, exclusionMm)
+            matHalfWidthMm: Double? = null,
+        ) = PlaneCalibration(fx, fy, cx, cy, origin, ex, ey, n, markerXY, cameraHeightMm, scale, scaleFromTape, exclusionMm, matHalfWidthMm)
 
         fun fromMarkers(corners: Map<Int, DoubleArray>, width: Int, height: Int, cfg: AnalysisConfig): PlaneCalibration {
             val missing = (0..3).filter { it !in corners }

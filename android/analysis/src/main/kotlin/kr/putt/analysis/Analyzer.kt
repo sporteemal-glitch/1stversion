@@ -63,9 +63,9 @@ class Analyzer(private val cfg: AnalysisConfig = AnalysisConfig()) {
     }
 
     /** Ball tracking only, with a known calibration (camera and markers have not moved). */
-    fun analyzeWith(c: Calibrated, open: () -> FrameSource, stopAfterFirstPutt: Boolean = true): AnalysisResult {
+    fun analyzeWith(c: Calibrated, open: () -> FrameSource, stopAfterFirstPutt: Boolean = true, startPx: DoubleArray? = null): AnalysisResult {
         val tr = open().use { src ->
-            val tr = BallTracker(c.cal, src.captureFps, src.width, src.height)
+            val tr = BallTracker(c.cal, src.captureFps, src.width, src.height, startPx)
             var i = 0
             while (true) {
                 val f = src.next(decodePixels = tr.wantsFrame(i)) ?: break
@@ -135,9 +135,10 @@ class Analyzer(private val cfg: AnalysisConfig = AnalysisConfig()) {
  * Online ball state machine. While searching for a resting ball only every 2nd frame is
  * looked at; at rest and while tracking every frame.
  */
-class BallTracker(private val cal: PlaneCalibration, private val fps: Double, private val w: Int, private val h: Int) {
+class BallTracker(private val cal: PlaneCalibration, private val fps: Double, private val w: Int, private val h: Int, startPx: DoubleArray? = null) {
     private val det = BallDetector(cal)
-    private val search: DoubleArray = run {
+    private val searchR = if (startPx != null) 120.0 else 300.0
+    private val search: DoubleArray = startPx ?: run {
         val xMin = (0..3).minOf { cal.markerXY.getValue(it)[0] }
         cal.planeToPixel(xMin + 100 * cal.scale, 0.0)
     }
@@ -167,7 +168,7 @@ class BallTracker(private val cal: PlaneCalibration, private val fps: Double, pr
         val t = k / fps
         when (state) {
             0 -> {
-                val hit = det.find(f, w, h, search[0], search[1], 300.0) ?: return
+                val hit = det.find(f, w, h, search[0], search[1], searchR) ?: return
                 val p = doubleArrayOf(hit.u, hit.v)
                 // fallback: ball already moving (putter touching it at address)
                 recent.addLast(Triple(k, t, p))

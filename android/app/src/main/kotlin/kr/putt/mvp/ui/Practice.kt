@@ -311,7 +311,7 @@ class PracticeController(private val ctx: Context, private val scope: CoroutineS
         loop = scope.launch {
             val listener = object : PreviewMonitor.Listener {
                 override fun onState(s: PreviewMonitor.State) { scope.launch { monitorState = s } }
-                override fun onPutt(startMs: Long, endMs: Long) { scope.launch { cut(startMs) } }
+                override fun onPutt(startMs: Long, endMs: Long) { val sp = monitor?.puttStartVideo(); scope.launch { cut(startMs, sp) } }
             }
             while (true) {
                 delay(45)
@@ -334,7 +334,7 @@ class PracticeController(private val ctx: Context, private val scope: CoroutineS
                         Imgproc.cvtColor(rgba, previewBgr, Imgproc.COLOR_RGBA2BGR)
                         m.process(previewBgr, SystemClock.elapsedRealtime(), listener)
                     } finally { busy = false }
-                    val ov = Triple(m.ballOverlay(), m.searchPoint(), m.ballDiameter())
+                    val ov = Triple(m.ballOverlay() ?: m.candidate(), m.searchPoint(), m.ballDiameter())
                     scope.launch { overlay = ov }
                 }
             }
@@ -342,7 +342,7 @@ class PracticeController(private val ctx: Context, private val scope: CoroutineS
     }
 
     /** Ends the current file right after a putt, restarts recording, analyses the putt window. */
-    private fun cut(startMs: Long) {
+    private fun cut(startMs: Long, startPx: DoubleArray? = null) {
         val r = recorder ?: return
         val c = calibrated ?: return
         scope.launch {
@@ -362,7 +362,8 @@ class PracticeController(private val ctx: Context, private val scope: CoroutineS
                 val res = withContext(anaCtx) {
                     val a = Analyzer(Settings.load(ctx))
                     val uri = Uri.fromFile(f)
-                    var rr = a.analyzeWith(c, { MediaCodecFrameSource(ctx, uri, max(0.0, off - 1.5)) })
+                    var rr = a.analyzeWith(c, { MediaCodecFrameSource(ctx, uri, max(0.0, off - 1.5)) }, startPx = startPx)
+                    if (rr.putts.isEmpty() && startPx != null) rr = a.analyzeWith(c, { MediaCodecFrameSource(ctx, uri, max(0.0, off - 1.5)) })
                     if (rr.putts.isEmpty() && off > 1.5) rr = a.analyzeWith(c, { MediaCodecFrameSource(ctx, uri, max(0.0, off - 6.0)) })
                     rr
                 }
@@ -379,6 +380,15 @@ class PracticeController(private val ctx: Context, private val scope: CoroutineS
                 while (kept.size > 3) kept.removeFirst().delete()
             }
         }
+    }
+
+    /** Fallback when the ball is not picked up automatically: putt within 4 s after pressing. */
+    fun manualPutt() {
+        if (phase != Phase.ARMED) return
+        val t = SystemClock.elapsedRealtime()
+        val sp = monitor?.restVideo()
+        message = "4초 안에 퍼트하세요"
+        scope.launch { delay(4000); cut(t, sp) }
     }
 
     fun close() {
@@ -470,7 +480,7 @@ fun PracticeScreen(onOpen: (String) -> Unit, onBack: () -> Unit) {
                     PracticeController.Phase.CALIBRATING -> "마커 인식 중…"
                     PracticeController.Phase.ERROR -> "오류"
                     PracticeController.Phase.ARMED -> when (pc.monitorState) {
-                        PreviewMonitor.State.WAIT_BALL -> "볼을 출발 위치에 놓으세요"
+                        PreviewMonitor.State.WAIT_BALL -> "볼을 매트 위에 놓고 잠시 기다리세요 (인식 안 되면 [수동 퍼트])"
                         PreviewMonitor.State.READY -> "준비됨 · 퍼트하세요"
                         PreviewMonitor.State.MOVING -> "볼 이동 중"
                         PreviewMonitor.State.COOLDOWN -> "퍼트 인식 · 분석 중"
@@ -495,6 +505,7 @@ fun PracticeScreen(onOpen: (String) -> Unit, onBack: () -> Unit) {
                 OutlinedButton(onClick = { pc.rotatePreview() }, enabled = pc.phase != PracticeController.Phase.ARMED && pc.phase != PracticeController.Phase.CALIBRATING) {
                     Text("화면 회전", color = Color.White)
                 }
+                if (pc.phase == PracticeController.Phase.ARMED) OutlinedButton(onClick = { pc.manualPutt() }) { Text("수동 퍼트", color = Color.White) }
                 OutlinedButton(onClick = { aeLock = !pc.aeLocked; pc.setAeLock(aeLock) }) {
                     Text(if (pc.aeLocked) "노출 고정됨" else "노출 고정", color = Color.White)
                 }

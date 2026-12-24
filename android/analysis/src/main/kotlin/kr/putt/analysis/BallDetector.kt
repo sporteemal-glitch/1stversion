@@ -21,6 +21,18 @@ class BallDetector(private val cal: PlaneCalibration) {
     private val labels = Mat()
     private val stats = Mat()
     private val cents = Mat()
+    private var full: ByteArray? = null
+    private var fullW = 0
+
+    /** Mat mode: only pixels on the mat count (bright floor around a dark mat hides the ball otherwise). */
+    private fun maskFor(imgW: Int, imgH: Int): ByteArray? {
+        if (cal.matHalfWidthMm == null) return null
+        if (full == null || fullW != imgW) {
+            val m = cal.matMask(imgW, imgH) ?: return null
+            full = ByteArray(imgW * imgH).also { m.get(0, 0, it) }; fullW = imgW
+        }
+        return full
+    }
 
     fun find(frame: FrameData, imgW: Int, imgH: Int, cu: Double, cv: Double, rad: Double): Hit? {
         val x0 = max(cu - rad, 0.0).toInt() and 1.inv()
@@ -34,16 +46,19 @@ class BallDetector(private val cal: PlaneCalibration) {
         Imgproc.cvtColor(crop, hsv, Imgproc.COLOR_BGR2HSV)
         val buf = ByteArray(w * h * 3)
         hsv.get(0, 0, buf)
-        // median V on a sparse grid
+        val fm = maskFor(imgW, imgH)
+        fun on(i: Int): Boolean = fm == null || fm[(y0 + i / w) * imgW + x0 + i % w].toInt() != 0
+        // median V on a sparse grid (mat pixels only)
         val vs = ArrayList<Double>()
         run {
             var y = 0
             while (y < h) {
                 var x = 0
-                while (x < w) { vs.add((buf[(y * w + x) * 3 + 2].toInt() and 0xff).toDouble()); x += 8 }
+                while (x < w) { if (on(y * w + x)) vs.add((buf[(y * w + x) * 3 + 2].toInt() and 0xff).toDouble()); x += 8 }
                 y += 8
             }
         }
+        if (vs.size < 10) return null
         val medV = max(median(vs), 1.0)
         val white = FloatArray(w * h)
         for (i in 0 until w * h) {
@@ -54,12 +69,18 @@ class BallDetector(private val cal: PlaneCalibration) {
         val ws = ArrayList<Double>()
         run {
             var i = 0
-            while (i < white.size) { ws.add(white[i].toDouble()); i += 3 }
+            while (i < white.size) { if (on(i)) ws.add(white[i].toDouble()); i += 3 }
         }
         val thr = max(1.08, 1.35 * median(ws))
-        val mb = ByteArray(w * h) { if (white[it] > thr) 1 else 0 }
+        val mb = ByteArray(w * h) { if (white[it] > thr && on(it)) 1 else 0 }
         mask.create(h, w, CvType.CV_8U)
         mask.put(0, 0, mb)
+        // cut thin white lines (aim lines on mats) off the ball
+        run {
+            val pc = cal.pixelToPlane(cu, cv)
+            val k = (max(3.0, 0.45 * cal.ballPxDiameter(pc[0], pc[1])).toInt()) or 1
+            Imgproc.morphologyEx(mask, mask, Imgproc.MORPH_OPEN, Imgproc.getStructuringElement(Imgproc.MORPH_ELLIPSE, org.opencv.core.Size(k.toDouble(), k.toDouble())))
+        }
         val n = Imgproc.connectedComponentsWithStats(mask, labels, stats, cents, 8, CvType.CV_32S)
         if (n < 2) return null
         val lab = IntArray(w * h)
@@ -74,6 +95,7 @@ class BallDetector(private val cal: PlaneCalibration) {
             val bw = st[i * 5 + Imgproc.CC_STAT_WIDTH].toDouble()
             val bh = st[i * 5 + Imgproc.CC_STAT_HEIGHT].toDouble()
             if (min(bw, bh) / max(bw, bh) < 0.5) continue
+            if (area / (bw * bh) < 0.45) continue // hollow printed rings
             val ccu = ce[i * 2] + x0
             val ccv = ce[i * 2 + 1] + y0
             val pp = cal.pixelToPlane(ccu, ccv)

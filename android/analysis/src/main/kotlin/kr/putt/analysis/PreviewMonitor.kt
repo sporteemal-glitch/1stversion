@@ -18,7 +18,7 @@ import kotlin.math.min
  */
 class PreviewMapping private constructor(
     private val code: Int, private val flipX: Boolean,
-    private val vw: Int, private val vh: Int, private val pw: Int, private val ph: Int,
+    private val vw: Int, private val vh: Int, val pw: Int, val ph: Int,
     val score: Double,
 ) {
     fun toPreview(u: Double, v: Double): DoubleArray {
@@ -95,6 +95,8 @@ class PreviewMonitor(c: Analyzer.Calibrated, private val map: PreviewMapping) {
     private val search: DoubleArray
     private val ballD: Double
     private val searchR: Double
+    private val pmask: Mat?
+    private var pmaskBuf: ByteArray? = null
 
     init {
         val xMin = (0..3).minOf { c.cal.markerXY.getValue(it)[0] }
@@ -103,11 +105,20 @@ class PreviewMonitor(c: Analyzer.Calibrated, private val map: PreviewMapping) {
         search = map.toPreview(sv[0], sv[1])
         ballD = max(c.cal.ballPxDiameter(sx, 0.0) * map.scale(), 4.0)
         searchR = 300 * map.scale()
+        pmask = c.cal.matMask(c.width, c.height)?.let { vm ->
+            // project the mat polygon into preview pixels
+            val poly = c.cal.matPolygon(c.width, c.height)!!.map { map.toPreview(it[0], it[1]) }
+            Mat.zeros(map.ph, map.pw, CvType.CV_8U).also { m ->
+                Imgproc.fillConvexPoly(m, org.opencv.core.MatOfPoint(*poly.map { org.opencv.core.Point(it[0], it[1]) }.toTypedArray()), org.opencv.core.Scalar(255.0))
+                vm.release()
+            }
+        }
     }
 
     var state = State.WAIT_BALL
         private set
     private var rest: DoubleArray? = null
+    private var startRest: DoubleArray? = null
     private var stableSince = 0L
     private var lastAtRest = 0L
     private var startMs = 0L
@@ -129,7 +140,8 @@ class PreviewMonitor(c: Analyzer.Calibrated, private val map: PreviewMapping) {
         bgr = frame
         when (state) {
             State.WAIT_BALL -> {
-                val b = find(search, searchR)
+                // mat mode: anywhere on the mat, nearest the usual start spot
+                val b = find(search, if (pmask != null) 4000.0 else searchR)
                 val r = rest
                 if (b != null && r != null && hypot(b[0] - r[0], b[1] - r[1]) < 0.4 * ballD) {
                     if (now - stableSince > 500) { lastAtRest = now; set(State.READY, l) }
@@ -143,7 +155,7 @@ class PreviewMonitor(c: Analyzer.Calibrated, private val map: PreviewMapping) {
                 if (d < 0.5 * ballD) { lastAtRest = now; return }
                 // displaced by more than one ball diameter and nothing left at the rest spot
                 if (d > 1.0 * ballD && find(r, 0.6 * ballD) == null) {
-                    startMs = now; last = b; lastSeen = now; stillSince = now
+                    startMs = now; last = b; lastSeen = now; stillSince = now; startRest = r
                     set(State.MOVING, l)
                 }
             }
@@ -169,6 +181,12 @@ class PreviewMonitor(c: Analyzer.Calibrated, private val map: PreviewMapping) {
     /** Ball marker for the overlay, in preview pixels. */
     fun ballOverlay(): DoubleArray? = when (state) { State.MOVING -> last; State.READY -> rest; else -> null }
     fun searchPoint(): DoubleArray = search
+    /** Rest position of the ball in video pixels (for the analysis start), if known. */
+    fun restVideo(): DoubleArray? = (rest ?: startRest)?.let { map.toVideo(it[0], it[1]) }
+    /** Where the last detected putt started, in video pixels. */
+    fun puttStartVideo(): DoubleArray? = startRest?.let { map.toVideo(it[0], it[1]) }
+    /** For the overlay: a ball candidate seen while waiting. */
+    fun candidate(): DoubleArray? = if (state == State.WAIT_BALL) rest else null
     fun ballDiameter(): Double = ballD
 
     /** Brightest unsaturated blob of about ball size near (cu, cv), in preview pixels. */
@@ -181,19 +199,26 @@ class PreviewMonitor(c: Analyzer.Calibrated, private val map: PreviewMapping) {
         Imgproc.cvtColor(roi, hsv, Imgproc.COLOR_BGR2HSV)
         roi.release()
         val buf = ByteArray(w * h * 3); hsv.get(0, 0, buf)
+        val pm = pmask?.let { m -> pmaskBuf ?: ByteArray(m.rows() * m.cols()).also { m.get(0, 0, it); pmaskBuf = it } }
+        val pmW = pmask?.cols() ?: 0
+        fun on(k: Int): Boolean { if (pm == null) return true; val yy = y0 + k / w; val xx = x0 + k % w; return yy < pmask!!.rows() && xx < pmW && pm[yy * pmW + xx].toInt() != 0 }
         val vs = ArrayList<Int>(w * h / 9)
         var i = 0
-        while (i < w * h) { vs.add(buf[i * 3 + 2].toInt() and 0xff); i += 3 }
+        while (i < w * h) { if (on(i)) vs.add(buf[i * 3 + 2].toInt() and 0xff); i += 3 }
+        if (vs.size < 10) return null
         vs.sort()
         val medV = max(vs[vs.size / 2].toDouble(), 1.0)
         val white = FloatArray(w * h) { k ->
             val s = buf[k * 3 + 1].toInt() and 0xff; val v = buf[k * 3 + 2].toInt() and 0xff
             (v / medV * (1.0 - s / 255.0)).toFloat()
         }
-        val sorted = white.copyOf().also { it.sort() }
+        val sorted = white.filterIndexed { k, _ -> on(k) }.toFloatArray().also { it.sort() }
         val thr = max(1.08f, 1.35f * sorted[sorted.size / 2])
         mask.create(h, w, CvType.CV_8U)
-        mask.put(0, 0, ByteArray(w * h) { if (white[it] > thr) 1 else 0 })
+        mask.put(0, 0, ByteArray(w * h) { if (white[it] > thr && on(it)) 1 else 0 })
+        // cut thin white lines (aim lines on mats) off the ball
+        val k = (max(3.0, 0.45 * ballD).toInt()) or 1
+        Imgproc.morphologyEx(mask, mask, Imgproc.MORPH_OPEN, Imgproc.getStructuringElement(Imgproc.MORPH_ELLIPSE, org.opencv.core.Size(k.toDouble(), k.toDouble())))
         val n = Imgproc.connectedComponentsWithStats(mask, labels, stats, cents, 8, CvType.CV_32S)
         if (n < 2) return null
         val st = IntArray(n * 5); stats.get(0, 0, st)
@@ -204,6 +229,7 @@ class PreviewMonitor(c: Analyzer.Calibrated, private val map: PreviewMapping) {
             if (area < 3) continue
             val bw = st[k * 5 + Imgproc.CC_STAT_WIDTH].toDouble(); val bh = st[k * 5 + Imgproc.CC_STAT_HEIGHT].toDouble()
             if (min(bw, bh) / max(bw, bh) < 0.4) continue
+            if (area / (bw * bh) < 0.4) continue // hollow printed rings
             val u = ce[k * 2] + x0; val v = ce[k * 2 + 1] + y0
             // same checks as the full-resolution detector: size expected at that spot, not on a marker sheet
             val vp = map.toVideo(u, v)

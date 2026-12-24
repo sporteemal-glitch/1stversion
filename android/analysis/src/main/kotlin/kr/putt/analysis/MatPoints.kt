@@ -125,7 +125,7 @@ fun PlaneCalibration.Companion.fromPoints(
     if (origin.z <= 0) throw AnalysisException("매트 기준점 순서가 잘못되었습니다 (0→1→2→3 순서로 다시 지정)")
     var n = col(2); if ((n dot origin) > 0) n = n * -1.0
     // reprojection check
-    val cal = create(f, f, cx, cy, origin, col(0), col(1), n, xy, abs(origin dot n), 1.0, 1.0, exclusionMm = 40.0)
+    val cal = create(f, f, cx, cy, origin, col(0), col(1), n, xy, abs(origin dot n), 1.0, 1.0, exclusionMm = 40.0, matHalfWidthMm = 245.0)
     val err = (0..3).maxOf { i -> val p = xy.getValue(i); val q = cal.planeToPixel(p[0], p[1]); hypot(q[0] - px.getValue(i)[0], q[1] - px.getValue(i)[1]) }
     if (check && err > 15) throw AnalysisException("기준점 위치와 입력한 거리가 맞지 않습니다 (오차 ${"%.0f".format(err)} px). 거리 값과 점 순서를 확인하세요")
     return cal
