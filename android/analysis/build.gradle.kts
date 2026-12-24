@@ -16,6 +16,7 @@ sourceSets {
 dependencies {
     // Desktop build of the OpenCV Java API (same org.opencv.* classes as the Android AAR).
     implementation("org.openpnp:opencv:4.9.0-0")
+    testImplementation(kotlin("test"))
 }
 
 application {

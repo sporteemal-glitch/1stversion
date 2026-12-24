@@ -82,8 +82,11 @@ object Store {
                 p.optJSONArray("profile")?.let { pr -> (0 until pr.length()).map { j -> val a = pr.getJSONArray(j); doubleArrayOf(a.getDouble(0), a.getDouble(1)) } }.orEmpty(),
             )
         }
-        return Session(o.getString("id"), o.getLong("timeMs"), o.getString("video"), d(o, "cameraHeightMm"), d(o, "scaleFromTape"), putts, if (o.has("analysisSec")) d(o, "analysisSec") else null,
-            if (o.has("rollDecelRef")) d(o, "rollDecelRef") else null, o.optInt("rollDecelRefN", 0))
+        val ref = if (o.has("rollDecelRef")) d(o, "rollDecelRef") else null
+        // 0.4.4 saved the median-based total with a unit error: recompute it from the stored deceleration
+        val fixed = if (ref == null) putts else putts.map { p -> p.copy(totalDistanceMm = kr.putt.analysis.Metrics.totalWith(p, ref) ?: p.totalDistanceMm) }
+        return Session(o.getString("id"), o.getLong("timeMs"), o.getString("video"), d(o, "cameraHeightMm"), d(o, "scaleFromTape"), fixed, if (o.has("analysisSec")) d(o, "analysisSec") else null,
+            ref, o.optInt("rollDecelRefN", 0))
     }
 }
 
