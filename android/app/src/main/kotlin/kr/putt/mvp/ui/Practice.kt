@@ -714,10 +714,15 @@ private fun ResultPanel(sessions: List<Session>, onOpen: (String) -> Unit, modif
                 }
             }
         }
-        big("출발 속도", "%.2f".format(p.launchSpeedMps), "m/s")
+        val ctx = LocalContext.current
+        val hole = Settings.holeMm(ctx)
+        val entry = kr.putt.analysis.Metrics.speedAt(p, hole)
+        big("임팩트 볼 스피드", "%.2f".format(p.launchSpeedMps), "m/s")
         big("출발 방향", (if (p.startDirectionDeg >= 0) "좌 " else "우 ") + "%.1f".format(abs(p.startDirectionDeg)), "°")
-        big("스키드 거리", p.skidDistanceMm?.let { "%.0f".format(it / 10) } ?: "-", "cm")
+        big("트루 롤 시작", p.skidDistanceMm?.let { "%.0f".format(it / 10) } ?: "-", "cm")
+        big("엔트리 스피드 (홀 ${"%.1f".format(hole / 1000)} m)", entry?.let { if (it <= 0.0) "홀 전 정지" else "%.2f".format(it) } ?: "-", if (entry != null && entry > 0) "m/s" else "")
         big(if (p.stoppedInView) "총 거리" else "예상 총 거리", p.totalDistanceMm?.let { "%.2f".format(it / 1000) } ?: "-", "m")
+        ActualDistance(s.id, p, dark = true)
         OutlinedButton(colors = darkButton(), border = BorderStroke(1.dp, Color.White.copy(alpha = 0.8f)), onClick = { onOpen(s.id) }, modifier = Modifier.fillMaxWidth()) { Text("자세히", color = Color.White) }
         Spacer(Modifier.height(4.dp))
         sessions.drop(1).take(4).forEachIndexed { i, o ->

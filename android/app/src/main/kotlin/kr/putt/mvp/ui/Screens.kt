@@ -332,25 +332,58 @@ fun ResultScreen(sessionId: String, onAgain: () -> Unit, onHome: () -> Unit) {
 
 @Composable
 private fun MetricsBlock(p: PuttResult, s: Session) {
+    val ctx = LocalContext.current
+    val hole = remember { Settings.holeMm(ctx) }
+    val entry = remember(p) { kr.putt.analysis.Metrics.speedAt(p, hole) }
     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-        Metric("출발 속도", f2(p.launchSpeedMps), "m/s", Modifier.weight(1f))
+        Metric("임팩트 볼 스피드", f2(p.launchSpeedMps), "m/s · ${"%.2f".format(p.launchSpeedMps * 2.23694)} mph", Modifier.weight(1f))
         Metric("출발 방향", (if (p.startDirectionDeg >= 0) "좌 " else "우 ") + "%.1f".format(kotlin.math.abs(p.startDirectionDeg)), "°", Modifier.weight(1f))
     }
     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-        Metric("스키드 거리", p.skidDistanceMm?.let { "%.0f".format(it / 10) } ?: "-", "cm", Modifier.weight(1f))
+        Metric("트루 롤 시작 (스키드)", p.skidDistanceMm?.let { "%.0f".format(it / 10) } ?: "-", p.skidDistanceMm?.let { "cm · ${"%.1f".format(it / 25.4)} in" } ?: "cm", Modifier.weight(1f))
         Metric("스키드 종료 속도", f2(p.speedAtSkidEndMps), "m/s", Modifier.weight(1f))
+    }
+    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        Metric("엔트리 스피드 (홀 ${"%.1f".format(hole / 1000)} m)", entry?.let { if (it <= 0.0) "홀 전 정지" else f2(it) } ?: "-", if (entry != null && entry > 0) "m/s" else "", Modifier.weight(1f))
+        Metric("홀 지나 거리", p.totalDistanceMm?.let { "%.0f".format((it - hole) / 10) } ?: "-", "cm", Modifier.weight(1f))
     }
     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         Metric(if (p.stoppedInView) "총 이동 거리" else "예상 총 거리", p.totalDistanceMm?.let { "%.2f".format(it / 1000) } ?: "-", "m", Modifier.weight(1f))
         val stimp = p.rollDecelMps2?.takeIf { it > 0.05 }?.let { 1.83 * 1.83 / (2 * it) * 3.281 }
         Metric("그린 스피드(추정)", f1(stimp), "ft", Modifier.weight(1f))
     }
+    ActualDistance(s.id, p)
     Text(
         "구름 감속 ${f2(p.rollDecelMps2)} m/s² · 화면 추적 ${"%.2f".format(p.trackedDistanceMm / 1000)} m · 볼 ${"%.0f".format(p.ballPx)} px · 맞춤 오차 ${"%.1f".format(p.fitRmsMm)} mm" +
             (s.scaleFromTape?.let { " · 줄자 보정 ×${"%.3f".format(it)}" } ?: " · 줄자 보정 없음") +
             (s.analysisSec?.let { " · 분석 ${"%.1f".format(it)}초" } ?: ""),
         color = Muted, fontSize = 12.sp,
     )
+}
+
+/** Entry of the measured stopping distance (tape) for comparison with the app's distance. */
+@Composable
+fun ActualDistance(id: String, p: PuttResult, dark: Boolean = false) {
+    val ctx = LocalContext.current
+    var text by remember(id) { mutableStateOf(Settings.actualMm(ctx, id)?.let { "%.0f".format(it / 10) } ?: "") }
+    var saved by remember(id) { mutableStateOf(Settings.actualMm(ctx, id) != null) }
+    val fg = if (dark) Color.White else Ink
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        OutlinedTextField(
+            value = text, onValueChange = { text = it; saved = false }, singleLine = true,
+            label = { Text("실제 멈춘 거리 (cm)", color = fg.copy(alpha = 0.7f)) },
+            textStyle = androidx.compose.ui.text.TextStyle(color = fg, fontSize = 16.sp),
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), modifier = Modifier.weight(1f),
+        )
+        OutlinedButton(onClick = {
+            val mm = text.toDoubleOrNull()?.times(10)
+            Settings.setActualMm(ctx, id, mm); saved = mm != null
+            kr.putt.mvp.TestLog.event(ctx, "actual_distance") { put("session", id); put("actualMm", mm ?: org.json.JSONObject.NULL); put("appTotalMm", p.totalDistanceMm ?: org.json.JSONObject.NULL); put("trackedMm", p.trackedDistanceMm) }
+        }) { Text(if (saved) "저장됨" else "저장", color = fg) }
+    }
+    val a = Settings.actualMm(ctx, id)
+    if (saved && a != null && p.totalDistanceMm != null)
+        Text("앱 거리 오차 ${"%+.0f".format((p.totalDistanceMm - a) / 10)} cm (${"%+.1f".format((p.totalDistanceMm - a) / a * 100)}%)", color = fg.copy(alpha = 0.75f), fontSize = 13.sp)
 }
 
 /** Ball path seen from above: same scale on both axes, start at the left, target line = marker axis. */
@@ -453,6 +486,12 @@ fun SettingsScreen(onBack: () -> Unit) {
     )
     Page("설정", onBack = { Settings.save(ctx, values); onBack() }) {
         Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("홀 거리", color = Ink, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+            OutlinedTextField(
+                value = values["hole"] ?: "", onValueChange = { values["hole"] = it }, label = { Text("볼 출발 위치에서 홀까지 (m) · 엔트리 스피드 계산용") }, singleLine = true,
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), modifier = Modifier.fillMaxWidth(0.6f),
+            )
+            Spacer(Modifier.height(8.dp))
             Text("기준점 방식", color = Ink, fontSize = 16.sp, fontWeight = FontWeight.Bold)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 listOf("mat" to "매트 원 4개 (화면에서 지정)", "marker" to "인쇄 마커 0~3번").forEach { (k, l) ->

@@ -116,6 +116,18 @@ object Settings {
         return if (n != null && n.size == 2) n.toDoubleArray() else null
     }
 
+    /** Hole (target) distance from the ball start, mm (stored in m). */
+    fun holeMm(ctx: Context): Double =
+        (ctx.getSharedPreferences(P, Context.MODE_PRIVATE).getString("hole", null)?.toDoubleOrNull() ?: 1.8) * 1000
+
+    /** Measured stopping distance the user entered for a session, mm. */
+    fun actualMm(ctx: Context, id: String): Double? =
+        ctx.getSharedPreferences("actual", Context.MODE_PRIVATE).getString(id, null)?.toDoubleOrNull()
+
+    fun setActualMm(ctx: Context, id: String, mm: Double?) {
+        ctx.getSharedPreferences("actual", Context.MODE_PRIVATE).edit().apply { if (mm == null) remove(id) else putString(id, mm.toString()) }.apply()
+    }
+
     fun saveDirHint(ctx: Context, d: DoubleArray) {
         ctx.getSharedPreferences(P, Context.MODE_PRIVATE).edit().putString("matDir", "${d[0]},${d[1]}").apply()
     }
@@ -123,7 +135,7 @@ object Settings {
     fun raw(ctx: Context): Map<String, String> {
         val sp = ctx.getSharedPreferences(P, Context.MODE_PRIVATE)
         return (keys + "marker").associateWith { sp.getString(it, "") ?: "" } +
-            matKeys.associate { (k, def) -> k to (sp.getString(k, null) ?: def) } + ("calMode" to (sp.getString("calMode", "mat") ?: "mat"))
+            matKeys.associate { (k, def) -> k to (sp.getString(k, null) ?: def) } + ("calMode" to (sp.getString("calMode", "mat") ?: "mat")) + ("hole" to (sp.getString("hole", null) ?: "1.8"))
     }
 
     fun save(ctx: Context, values: Map<String, String>) {

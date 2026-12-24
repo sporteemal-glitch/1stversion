@@ -262,6 +262,23 @@ class PreviewMonitor(c: Analyzer.Calibrated, private val map: PreviewMapping) {
     @Volatile var diag: String = ""
         private set
 
+    /** Blob area / area of its smallest enclosing circle: ball 0.8-0.9, putter head seen from the side ~0.3. */
+    private fun roundness(k: Int, st: IntArray): Double {
+        val bx = st[k * 5 + Imgproc.CC_STAT_LEFT]; val by = st[k * 5 + Imgproc.CC_STAT_TOP]
+        val bw = st[k * 5 + Imgproc.CC_STAT_WIDTH]; val bh = st[k * 5 + Imgproc.CC_STAT_HEIGHT]
+        val sub = labels.submat(Rect(bx, by, bw, bh))
+        val m = Mat(); org.opencv.core.Core.compare(sub, org.opencv.core.Scalar(k.toDouble()), m, org.opencv.core.Core.CMP_EQ)
+        sub.release()
+        val cs = ArrayList<org.opencv.core.MatOfPoint>()
+        Imgproc.findContours(m, cs, Mat(), Imgproc.RETR_EXTERNAL, Imgproc.CHAIN_APPROX_NONE)
+        m.release()
+        val c = cs.maxByOrNull { Imgproc.contourArea(it) } ?: return 0.0
+        val center = org.opencv.core.Point(); val r = FloatArray(1)
+        Imgproc.minEnclosingCircle(org.opencv.core.MatOfPoint2f(*c.toArray()), center, r)
+        val area = st[k * 5 + Imgproc.CC_STAT_AREA].toDouble()
+        return if (r[0] > 0) area / (PI * r[0] * r[0]) else 0.0
+    }
+
     /** Brightest unsaturated blob of about ball size near (cu, cv), in preview pixels. */
     private fun find(c: DoubleArray, rad: Double, centreOnly: Boolean = false): DoubleArray? {
         val x0 = max(c[0] - rad, 0.0).toInt(); val y0 = max(c[1] - rad, 0.0).toInt()
@@ -314,16 +331,18 @@ class PreviewMonitor(c: Analyzer.Calibrated, private val map: PreviewMapping) {
             val expArea = PI * dExp * dExp / 4
             val asp = min(bw, bh) / max(bw, bh); val fill = area / (bw * bh); val ar = area / expArea
             val md = cal.distanceToNearestMarker(pp[0], pp[1]) / cal.scale
+            val circ = if (asp >= 0.4 && fill >= 0.4 && ar in 0.45..2.0) roundness(k, st) else 1.0
             val why = when {
                 asp < 0.4 -> "모양"
                 fill < 0.4 -> "속빈"
                 ar < 0.45 -> "작음"
                 ar > 2.0 -> "큼"
+                circ < 0.55 -> "각짐"
                 md < cal.exclusionMm -> "기준점"
                 centreOnly && kotlin.math.abs(pp[1] / cal.scale) > 150.0 -> "가장자리"
                 else -> null
             }
-            if (full && area >= 0.2 * expArea) notes.add(area to "(%d,%d) 크기%.2f 원%.2f 채움%.2f 기준%.0fmm %s".format(u.toInt(), v.toInt(), ar, asp, fill, md, why ?: "OK"))
+            if (full && area >= 0.2 * expArea) notes.add(area to "(%d,%d) 크기%.2f 원%.2f 채움%.2f 둥근%.2f 기준%.0fmm %s".format(u.toInt(), v.toInt(), ar, asp, fill, circ, md, why ?: "OK"))
             if (why != null) continue
             val d = hypot(u - c[0], v - c[1])
             if (d <= rad && d < bestD) { bestD = d; best = doubleArrayOf(u, v) }

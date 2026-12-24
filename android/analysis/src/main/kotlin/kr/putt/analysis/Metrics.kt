@@ -123,4 +123,26 @@ object Metrics {
             speedProfile = prof.filterIndexed { k, _ -> k % 3 == 0 }.map { doubleArrayOf(it[0], it[1] / 1000) },
         )
     }
+
+    /**
+     * Ball speed (m/s) at distance [dMm] from the start: from the measured speed profile inside the
+     * tracked part, beyond it from the roll deceleration (v^2 = v_end^2 - 2 a (d - d_end)).
+     * 0 if the ball stops before [dMm]; null if there is not enough data.
+     */
+    fun speedAt(p: PuttResult, dMm: Double): Double? {
+        val prof = p.speedProfile
+        if (prof.isEmpty()) return null
+        if (dMm <= prof.last()[0]) {
+            val i = prof.indexOfFirst { it[0] >= dMm }
+            if (i <= 0) return prof.first()[1] / 1000
+            val a = prof[i - 1]; val b = prof[i]
+            return (a[1] + (b[1] - a[1]) * (dMm - a[0]) / (b[0] - a[0])) / 1000
+        }
+        val total = p.totalDistanceMm ?: return null
+        if (dMm >= total) return 0.0
+        val a = p.rollDecelMps2?.takeIf { it > 0.05 } ?: return null
+        val vEnd = prof.last()[1] / 1000
+        val v2 = vEnd * vEnd - 2 * a * (dMm - prof.last()[0]) / 1000
+        return if (v2 > 0) kotlin.math.sqrt(v2) else 0.0
+    }
 }
