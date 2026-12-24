@@ -21,6 +21,9 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -434,6 +437,7 @@ class PracticeController(private val ctx: Context, private val scope: CoroutineS
     companion object { const val PW = 960; const val PH = 540 }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun PracticeScreen(onOpen: (String) -> Unit, onBack: () -> Unit) {
     val ctx = LocalContext.current
@@ -524,28 +528,31 @@ fun PracticeScreen(onOpen: (String) -> Unit, onBack: () -> Unit) {
                 pc.message?.let { Text(it, color = if (pc.phase == PracticeController.Phase.ERROR) Color(0xFFFFC107) else Color.White, fontSize = 14.sp) }
                 if (pc.analyzing > 0) Text("분석 중…", color = Color(0xFF00E676), fontSize = 16.sp)
             }
-            if (pc.phase == PracticeController.Phase.TAPPING) Row(Modifier.align(Alignment.BottomStart).padding(14.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            if (pc.phase == PracticeController.Phase.TAPPING) FlowRow(Modifier.align(Alignment.BottomStart).padding(14.dp), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Button(onClick = { pc.confirmTaps() }, enabled = pc.taps.size == 4) { Text("확인", fontSize = 16.sp) }
-                OutlinedButton(onClick = { pc.flipDirection() }, enabled = pc.taps.size == 4) { Text("방향 바꾸기", color = Color.White) }
-                if (pc.quads.size > 1 && pc.quadIdx >= 0) OutlinedButton(onClick = { pc.nextQuad() }) { Text("다른 위치 (${pc.quadIdx + 1}/${pc.quads.size})", color = Color.White) }
-                if (pc.quads.isNotEmpty() && pc.quadIdx >= 0) OutlinedButton(onClick = { pc.manual() }) { Text("직접 지정", color = Color.White) }
-                else OutlinedButton(onClick = { pc.undoTap() }, enabled = pc.taps.isNotEmpty()) { Text("되돌리기", color = Color.White) }
-                OutlinedButton(onClick = { pc.setup() }) { Text("다시 촬영", color = Color.White) }
-            } else Row(Modifier.align(Alignment.BottomStart).padding(14.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                OutlinedButton(colors = darkButton(), border = BorderStroke(1.dp, Color.White.copy(alpha = 0.8f)), onClick = { pc.flipDirection() }, enabled = pc.taps.size == 4) { Text("방향 바꾸기", color = Color.White) }
+                if (pc.quads.size > 1 && pc.quadIdx >= 0) OutlinedButton(colors = darkButton(), border = BorderStroke(1.dp, Color.White.copy(alpha = 0.8f)), onClick = { pc.nextQuad() }) { Text("다른 위치 (${pc.quadIdx + 1}/${pc.quads.size})", color = Color.White) }
+                if (pc.quads.isNotEmpty() && pc.quadIdx >= 0) OutlinedButton(colors = darkButton(), border = BorderStroke(1.dp, Color.White.copy(alpha = 0.8f)), onClick = { pc.manual() }) { Text("직접 지정", color = Color.White) }
+                else OutlinedButton(colors = darkButton(), border = BorderStroke(1.dp, Color.White.copy(alpha = 0.8f)), onClick = { pc.undoTap() }, enabled = pc.taps.isNotEmpty()) { Text("되돌리기", color = Color.White) }
+                OutlinedButton(colors = darkButton(), border = BorderStroke(1.dp, Color.White.copy(alpha = 0.8f)), onClick = { pc.setup() }) { Text("다시 촬영", color = Color.White) }
+            } else FlowRow(Modifier.align(Alignment.BottomStart).padding(14.dp), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Button(onClick = { pc.setup() }, enabled = pc.phase != PracticeController.Phase.CALIBRATING && pc.mode != null) {
                     Text(if (pc.phase == PracticeController.Phase.ARMED) "다시 보정" else "준비 완료", fontSize = 16.sp)
                 }
-                OutlinedButton(onClick = { pc.rotatePreview() }, enabled = pc.phase != PracticeController.Phase.ARMED && pc.phase != PracticeController.Phase.CALIBRATING) {
+                OutlinedButton(colors = darkButton(), border = BorderStroke(1.dp, Color.White.copy(alpha = 0.8f)), onClick = { pc.rotatePreview() }, enabled = pc.phase != PracticeController.Phase.ARMED && pc.phase != PracticeController.Phase.CALIBRATING) {
                     Text("화면 회전", color = Color.White)
                 }
-                if (pc.phase == PracticeController.Phase.ARMED) OutlinedButton(onClick = { pc.manualPutt() }) { Text("수동 퍼트", color = Color.White) }
-                OutlinedButton(onClick = { aeLock = !pc.aeLocked; pc.setAeLock(aeLock) }) {
+                if (pc.phase == PracticeController.Phase.ARMED) OutlinedButton(colors = darkButton(), border = BorderStroke(1.dp, Color.White.copy(alpha = 0.8f)), onClick = { pc.manualPutt() }) { Text("수동 퍼트", color = Color.White) }
+                OutlinedButton(colors = darkButton(), border = BorderStroke(1.dp, Color.White.copy(alpha = 0.8f)), onClick = { aeLock = !pc.aeLocked; pc.setAeLock(aeLock) }) {
                     Text(if (pc.aeLocked) "노출 고정됨" else "노출 고정", color = Color.White)
                 }
             }
         }
     }
 }
+
+@Composable
+private fun darkButton() = androidx.compose.material3.ButtonDefaults.outlinedButtonColors(containerColor = Color.Black.copy(alpha = 0.65f), contentColor = Color.White)
 
 private val TAP_HINT = listOf("골퍼 쪽 뒤", "골퍼 쪽 앞(목표 쪽)", "맞은편 앞(목표 쪽)", "맞은편 뒤")
 
@@ -588,7 +595,7 @@ private fun ResultPanel(sessions: List<Session>, onOpen: (String) -> Unit, modif
         big("출발 방향", (if (p.startDirectionDeg >= 0) "좌 " else "우 ") + "%.1f".format(abs(p.startDirectionDeg)), "°")
         big("스키드 거리", p.skidDistanceMm?.let { "%.0f".format(it / 10) } ?: "-", "cm")
         big(if (p.stoppedInView) "총 거리" else "예상 총 거리", p.totalDistanceMm?.let { "%.2f".format(it / 1000) } ?: "-", "m")
-        OutlinedButton(onClick = { onOpen(s.id) }, modifier = Modifier.fillMaxWidth()) { Text("자세히", color = Color.White) }
+        OutlinedButton(colors = darkButton(), border = BorderStroke(1.dp, Color.White.copy(alpha = 0.8f)), onClick = { onOpen(s.id) }, modifier = Modifier.fillMaxWidth()) { Text("자세히", color = Color.White) }
         Spacer(Modifier.height(4.dp))
         sessions.drop(1).take(4).forEachIndexed { i, o ->
             val q = o.putts.first()

@@ -12,54 +12,73 @@ import kotlin.math.max
 import kotlin.math.min
 
 /**
- * Maps recorded-video pixels to preview-bitmap pixels. The preview may be rotated or mirrored
- * relative to the recording (sensor orientation, TextureView transform), so the mapping is found
- * by comparing one recorded frame with one preview frame under the 8 rotations/flips.
+ * Maps recorded-video pixels to preview-bitmap pixels with an affine transform (rotation, mirror,
+ * crop and unequal scaling of the on-screen preview are all covered). Found from matched image
+ * features between one recorded frame and one preview frame; if too few features match, the
+ * 8 whole-frame rotations/flips are compared instead.
  */
 class PreviewMapping private constructor(
-    private val code: Int, private val flipX: Boolean,
-    private val vw: Int, private val vh: Int, val pw: Int, val ph: Int,
+    /** video -> preview, row-major 2x3 */
+    private val a: DoubleArray,
+    val pw: Int, val ph: Int,
     val score: Double,
 ) {
-    fun toPreview(u: Double, v: Double): DoubleArray {
-        val a = u / vw; val b = v / vh
-        var (x, y) = when (code) {
-            ROT_180 -> (1 - a) to (1 - b)
-            ROT_CW -> (1 - b) to a
-            ROT_CCW -> b to (1 - a)
-            else -> a to b
-        }
-        if (flipX) x = 1 - x
-        return doubleArrayOf(x * pw, y * ph)
+    private val inv: DoubleArray = run {
+        val det = a[0] * a[4] - a[1] * a[3]
+        val i0 = a[4] / det; val i1 = -a[1] / det; val i3 = -a[3] / det; val i4 = a[0] / det
+        doubleArrayOf(i0, i1, -(i0 * a[2] + i1 * a[5]), i3, i4, -(i3 * a[2] + i4 * a[5]))
     }
 
-    fun toVideo(x: Double, y: Double): DoubleArray {
-        var a = x / pw; val b = y / ph
-        if (flipX) a = 1 - a
-        val (u, v) = when (code) {
-            ROT_180 -> (1 - a) to (1 - b)
-            ROT_CW -> b to (1 - a)
-            ROT_CCW -> (1 - b) to a
-            else -> a to b
-        }
-        return doubleArrayOf(u * vw, v * vh)
-    }
+    fun toPreview(u: Double, v: Double): DoubleArray = doubleArrayOf(a[0] * u + a[1] * v + a[2], a[3] * u + a[4] * v + a[5])
+    fun toVideo(x: Double, y: Double): DoubleArray = doubleArrayOf(inv[0] * x + inv[1] * y + inv[2], inv[3] * x + inv[4] * y + inv[5])
 
-    /** Video-pixel length -> preview-pixel length (average of the two axes). */
-    fun scale(): Double = if (code == ROT_CW || code == ROT_CCW) (pw.toDouble() / vh + ph.toDouble() / vw) / 2
-    else (pw.toDouble() / vw + ph.toDouble() / vh) / 2
+    /** Video-pixel length -> preview-pixel length (geometric mean of the two axes). */
+    fun scale(): Double = kotlin.math.sqrt(kotlin.math.abs(a[0] * a[4] - a[1] * a[3]))
 
     companion object {
         private const val NONE = -1
-        private const val ROT_180 = Core.ROTATE_180
-        private const val ROT_CW = Core.ROTATE_90_CLOCKWISE
-        private const val ROT_CCW = Core.ROTATE_90_COUNTERCLOCKWISE
 
-        fun find(videoGray: Mat, previewGray: Mat): PreviewMapping {
+        fun find(videoGray: Mat, previewGray: Mat): PreviewMapping =
+            byFeatures(videoGray, previewGray) ?: byWholeFrame(videoGray, previewGray)
+
+        private fun byFeatures(videoGray: Mat, previewGray: Mat): PreviewMapping? = runCatching {
+            val sv = 960.0 / videoGray.cols()
+            val vs = Mat(); Imgproc.resize(videoGray, vs, Size(), sv, sv, Imgproc.INTER_AREA)
+            val orb = org.opencv.features2d.ORB.create(1500)
+            val k1 = org.opencv.core.MatOfKeyPoint(); val d1 = Mat()
+            val k2 = org.opencv.core.MatOfKeyPoint(); val d2 = Mat()
+            orb.detectAndCompute(vs, Mat(), k1, d1)
+            orb.detectAndCompute(previewGray, Mat(), k2, d2)
+            if (d1.empty() || d2.empty()) return@runCatching null
+            val matches = ArrayList<org.opencv.core.MatOfDMatch>()
+            org.opencv.features2d.BFMatcher.create(Core.NORM_HAMMING).knnMatch(d1, d2, matches, 2)
+            val p1 = k1.toArray(); val p2 = k2.toArray()
+            val src = ArrayList<org.opencv.core.Point>(); val dst = ArrayList<org.opencv.core.Point>()
+            for (m in matches) {
+                val mm = m.toArray()
+                if (mm.size == 2 && mm[0].distance < 0.8 * mm[1].distance) {
+                    val q = p1[mm[0].queryIdx].pt; src.add(org.opencv.core.Point(q.x / sv, q.y / sv)); dst.add(p2[mm[0].trainIdx].pt)
+                }
+            }
+            if (src.size < 12) return@runCatching null
+            val inl = Mat()
+            val af = org.opencv.calib3d.Calib3d.estimateAffine2D(
+                org.opencv.core.MatOfPoint2f(*src.toTypedArray()), org.opencv.core.MatOfPoint2f(*dst.toTypedArray()),
+                inl, org.opencv.calib3d.Calib3d.RANSAC, 4.0,
+            )
+            if (af.empty()) return@runCatching null
+            val n = Core.countNonZero(inl)
+            if (n < 20) return@runCatching null
+            val a = DoubleArray(6) { af.get(it / 3, it % 3)[0] }
+            PreviewMapping(a, previewGray.cols(), previewGray.rows(), min(1.0, n / 40.0))
+        }.getOrNull()
+
+        /** Old method: the preview shows the whole frame, rotated by a multiple of 90° and maybe mirrored. */
+        private fun byWholeFrame(videoGray: Mat, previewGray: Mat): PreviewMapping {
             val sz = Size(160.0, 90.0)
             val p = Mat(); Imgproc.resize(previewGray, p, sz, 0.0, 0.0, Imgproc.INTER_AREA)
-            var best: PreviewMapping? = null
-            for (code in listOf(NONE, ROT_180, ROT_CW, ROT_CCW)) for (flip in listOf(false, true)) {
+            var bestScore = -2.0; var bestCode = NONE; var bestFlip = false
+            for (code in listOf(NONE, Core.ROTATE_180, Core.ROTATE_90_CLOCKWISE, Core.ROTATE_90_COUNTERCLOCKWISE)) for (flip in listOf(false, true)) {
                 val r = Mat()
                 if (code == NONE) videoGray.copyTo(r) else Core.rotate(videoGray, r, code)
                 if (flip) Core.flip(r, r, 1)
@@ -67,12 +86,25 @@ class PreviewMapping private constructor(
                 val res = Mat()
                 Imgproc.matchTemplate(p, s, res, Imgproc.TM_CCOEFF_NORMED)
                 val score = res.get(0, 0)[0]
-                if (best == null || score > best.score) {
-                    best = PreviewMapping(code, flip, videoGray.cols(), videoGray.rows(), previewGray.cols(), previewGray.rows(), score)
-                }
+                if (score > bestScore) { bestScore = score; bestCode = code; bestFlip = flip }
                 r.release(); s.release(); res.release()
             }
-            return best!!
+            val vw = videoGray.cols().toDouble(); val vh = videoGray.rows().toDouble()
+            val pw = previewGray.cols().toDouble(); val ph = previewGray.rows().toDouble()
+            fun map(u: Double, v: Double): DoubleArray {
+                val aa = u / vw; val bb = v / vh
+                var (x, y) = when (bestCode) {
+                    Core.ROTATE_180 -> (1 - aa) to (1 - bb)
+                    Core.ROTATE_90_CLOCKWISE -> (1 - bb) to aa
+                    Core.ROTATE_90_COUNTERCLOCKWISE -> bb to (1 - aa)
+                    else -> aa to bb
+                }
+                if (bestFlip) x = 1 - x
+                return doubleArrayOf(x * pw, y * ph)
+            }
+            val o = map(0.0, 0.0); val ux = map(1.0, 0.0); val uy = map(0.0, 1.0)
+            val a = doubleArrayOf(ux[0] - o[0], uy[0] - o[0], o[0], ux[1] - o[1], uy[1] - o[1], o[1])
+            return PreviewMapping(a, previewGray.cols(), previewGray.rows(), bestScore)
         }
     }
 }
