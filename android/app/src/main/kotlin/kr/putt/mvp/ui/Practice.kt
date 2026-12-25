@@ -736,6 +736,7 @@ fun PracticeScreen(onOpen: (String) -> Unit, onBack: () -> Unit) {
                         PracticeController.Phase.CALIBRATING, PracticeController.Phase.TAPPING -> 2
                         PracticeController.Phase.ARMED -> 3
                     }
+                    Text("v${remember { TestLog.version(ctx) }}", color = Color.White.copy(alpha = 0.6f), fontSize = 12.sp)
                     listOf("1 폰 고정", "2 자동 보정", "3 볼 놓고 퍼트").forEachIndexed { i, l ->
                         val on = i + 1 == step
                         Text(l, color = if (on) Color.Black else Color.White.copy(alpha = 0.75f), fontSize = 14.sp, fontWeight = if (on) FontWeight.Bold else FontWeight.Normal,

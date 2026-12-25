@@ -108,7 +108,7 @@ fun HomeScreen(onCamera: () -> Unit, onManual: () -> Unit, onImport: (Uri) -> Un
     val pick = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { it?.let(onImport) }
     val ctx = LocalContext.current
     val mode = remember { runCatching { HighSpeedModes.best(ctx) }.getOrNull() }
-    Page("퍼팅 분석") {
+    Page("퍼팅 분석 · 버전 ${kr.putt.mvp.TestLog.version(ctx)}") {
       Column(Modifier.verticalScroll(rememberScrollState())) {
         Text(
             if (mode != null) "이 폰의 고속 촬영: ${mode.size.width}×${mode.size.height} ${mode.fps}fps"

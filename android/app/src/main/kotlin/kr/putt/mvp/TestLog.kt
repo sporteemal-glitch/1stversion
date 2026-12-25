@@ -35,8 +35,10 @@ object TestLog {
         }
     }
 
+    fun version(ctx: Context): String = runCatching { ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName }.getOrNull() ?: "?"
+
     fun appInfo(ctx: Context): JSONObject = JSONObject().apply {
-        put("app", runCatching { ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName }.getOrNull())
+        put("app", version(ctx))
         put("device", "${Build.MANUFACTURER} ${Build.MODEL}")
         put("android", Build.VERSION.RELEASE)
     }
