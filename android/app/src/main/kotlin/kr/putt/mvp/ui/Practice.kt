@@ -470,8 +470,12 @@ class PracticeController(private val ctx: Context, private val scope: CoroutineS
         }
     }
 
+    /** Practice run of the current calibration. */
+    private var runId: Long? = null
+
     private suspend fun arm(c: Analyzer.Calibrated, map: PreviewMapping) {
         val r = recorder ?: return
+        if (runId == null) runId = System.currentTimeMillis()
         calibrated = c
         diagSaved = false; noBallSince = SystemClock.elapsedRealtime()
         kr.putt.mvp.DecelHistory.clear(ctx)
@@ -616,7 +620,7 @@ class PracticeController(private val ctx: Context, private val scope: CoroutineS
                     if (!p0.stoppedInView) p0.rollDecelMps2?.takeIf { it > 0.05 }?.let { kr.putt.mvp.DecelHistory.add(ctx, it) }
                     val med = kr.putt.mvp.DecelHistory.median(ctx)
                     val res2 = if (med == null) res else res.copy(putts = res.putts.mapIndexed { i, q -> if (i == 0) q.copy(totalDistanceMm = Metrics.totalWith(q, med.first) ?: q.totalDistanceMm) else q })
-                    sessions.add(0, Store.save(ctx, f.name, res2, sec, med?.first, med?.second ?: 0))
+                    sessions.add(0, Store.save(ctx, f.name, res2, sec, med?.first, med?.second ?: 0, runId))
                     message = "저장됨 · 분석 ${"%.1f".format(sec)}초 (${frames}프레임)"
                     val sv = sessions.first()
                     voice.say(PuttReading(sv.putts.first(), sv, Settings.holeMm(ctx)).speech(sv.putts.first()), interrupt = true)

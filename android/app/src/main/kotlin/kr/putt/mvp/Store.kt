@@ -22,14 +22,16 @@ data class Session(
     /** Roll deceleration used for the distance prediction: median of the recent putts on this setup. */
     val rollDecelRef: Double? = null,
     val rollDecelRefN: Int = 0,
+    /** Practice run (calibration time); null for imported videos and older records. */
+    val runId: Long? = null,
 )
 
 object Store {
     private fun dir(ctx: Context) = File(ctx.filesDir, "results").apply { mkdirs() }
     fun videoDir(ctx: Context): File = File(ctx.getExternalFilesDir(null) ?: ctx.filesDir, "videos").apply { mkdirs() }
 
-    fun save(ctx: Context, video: String, r: AnalysisResult, analysisSec: Double? = null, decelRef: Double? = null, decelN: Int = 0): Session {
-        val s = Session(System.currentTimeMillis().toString(), System.currentTimeMillis(), video, r.cameraHeightMm, r.scaleFromTape, r.putts, analysisSec, decelRef, decelN)
+    fun save(ctx: Context, video: String, r: AnalysisResult, analysisSec: Double? = null, decelRef: Double? = null, decelN: Int = 0, runId: Long? = null): Session {
+        val s = Session(System.currentTimeMillis().toString(), System.currentTimeMillis(), video, r.cameraHeightMm, r.scaleFromTape, r.putts, analysisSec, decelRef, decelN, runId)
         File(dir(ctx), "${s.id}.json").writeText(toJson(s).toString())
         return s
     }
@@ -49,6 +51,7 @@ object Store {
         put("cameraHeightMm", s.cameraHeightMm ?: JSONObject.NULL); put("scaleFromTape", s.scaleFromTape ?: JSONObject.NULL)
         put("analysisSec", s.analysisSec ?: JSONObject.NULL)
         put("rollDecelRef", s.rollDecelRef ?: JSONObject.NULL); put("rollDecelRefN", s.rollDecelRefN)
+        put("runId", s.runId ?: JSONObject.NULL)
         put("putts", JSONArray().apply {
             s.putts.forEach { p ->
                 put(JSONObject().apply {
@@ -86,7 +89,24 @@ object Store {
         // 0.4.4 saved the median-based total with a unit error: recompute it from the stored deceleration
         val fixed = if (ref == null) putts else putts.map { p -> p.copy(totalDistanceMm = kr.putt.analysis.Metrics.totalWith(p, ref) ?: p.totalDistanceMm) }
         return Session(o.getString("id"), o.getLong("timeMs"), o.getString("video"), d(o, "cameraHeightMm"), d(o, "scaleFromTape"), fixed, if (o.has("analysisSec")) d(o, "analysisSec") else null,
-            ref, o.optInt("rollDecelRefN", 0))
+            ref, o.optInt("rollDecelRefN", 0), if (o.has("runId") && !o.isNull("runId")) o.getLong("runId") else null)
+    }
+}
+
+/** One practice run: the putts between a calibration and the next. */
+class Run(val key: Long, val startMs: Long, val sessions: List<Session>) {
+    companion object {
+        /** Newest first. Records without a run id are grouped by gaps of more than 20 minutes. */
+        fun group(all: List<Session>): List<Run> {
+            val byRun = all.filter { it.runId != null }.groupBy { it.runId!! }
+            val loose = all.filter { it.runId == null }.sortedBy { it.timeMs }
+            val runs = byRun.map { (k, v) -> Run(k, v.minOf { it.timeMs }, v.sortedByDescending { it.timeMs }) }.toMutableList()
+            var cur = ArrayList<Session>()
+            fun flush() { if (cur.isNotEmpty()) { runs.add(Run(cur.first().timeMs, cur.first().timeMs, cur.sortedByDescending { it.timeMs })); cur = ArrayList() } }
+            for (s in loose) { if (cur.isNotEmpty() && s.timeMs - cur.last().timeMs > 20 * 60_000) flush(); cur.add(s) }
+            flush()
+            return runs.sortedByDescending { it.startMs }
+        }
     }
 }
 

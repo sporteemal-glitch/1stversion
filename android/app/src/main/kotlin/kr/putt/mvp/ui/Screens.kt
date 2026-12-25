@@ -82,13 +82,13 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-private val Ink = Color(0xFF14201A)
-private val Muted = Color(0xFF5E6B63)
+internal val Ink = Color(0xFF14201A)
+internal val Muted = Color(0xFF5E6B63)
 private val Ground = Color(0xFFF4F6F3)
 private val Accent = Color(0xFF1F7A4D)
 
 @Composable
-private fun Page(title: String, onBack: (() -> Unit)? = null, content: @Composable ColumnScope.() -> Unit) {
+internal fun Page(title: String, onBack: (() -> Unit)? = null, content: @Composable ColumnScope.() -> Unit) {
     Column(Modifier.fillMaxSize().background(Ground).padding(20.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             if (onBack != null) {
@@ -447,30 +447,6 @@ private fun SpeedView(p: PuttResult, modifier: Modifier) {
                 drawPath(path, Ink, style = Stroke(width = 3f))
                 val x = o(sd, 0.0).x
                 drawLine(Color(0xFFFFB300), Offset(x, 0f), Offset(x, size.height), 2f)
-            }
-        }
-    }
-}
-
-@Composable
-fun HistoryScreen(onOpen: (String) -> Unit, onBack: () -> Unit) {
-    val ctx = LocalContext.current
-    val list = remember { Store.list(ctx) }
-    val fmt = remember { SimpleDateFormat("MM/dd HH:mm", Locale.KOREA) }
-    Page("기록", onBack = onBack) {
-        if (list.isEmpty()) Text("아직 기록이 없습니다", color = Muted)
-        LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            items(list) { s: Session ->
-                val p = s.putts.first()
-                Card(Modifier.fillMaxWidth().clickable { onOpen(s.id) }) {
-                    Row(Modifier.padding(14.dp), horizontalArrangement = Arrangement.spacedBy(20.dp)) {
-                        Text(fmt.format(Date(s.timeMs)), color = Muted, modifier = Modifier.width(100.dp))
-                        Text("속도 ${f2(p.launchSpeedMps)} m/s")
-                        Text("방향 ${"%.1f".format(p.startDirectionDeg)}°")
-                        Text("스키드 ${p.skidDistanceMm?.let { "%.0f".format(it / 10) } ?: "-"} cm")
-                        if (s.putts.size > 1) Text("외 ${s.putts.size - 1}개", color = Muted)
-                    }
-                }
             }
         }
     }
