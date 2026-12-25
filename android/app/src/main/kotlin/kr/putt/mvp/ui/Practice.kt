@@ -109,13 +109,67 @@ class PracticeController(private val ctx: Context, private val scope: CoroutineS
     @Volatile private var gravity: FloatArray? = null
     private val sensors = ctx.getSystemService(android.hardware.SensorManager::class.java)
     private val gravityListener = object : android.hardware.SensorEventListener {
-        override fun onSensorChanged(e: android.hardware.SensorEvent) { gravity = e.values.copyOf(3) }
+        override fun onSensorChanged(e: android.hardware.SensorEvent) {
+            val g = e.values.copyOf(3)
+            gravity = g
+            val ref = gravityRef
+            if (ref == null || (0..2).any { kotlin.math.abs(g[it] - ref[it]) > 0.12f }) { gravityRef = g; stillSince = SystemClock.elapsedRealtime() }
+        }
         override fun onAccuracyChanged(s: android.hardware.Sensor?, a: Int) {}
     }
     init {
+        watchStill()
         (sensors?.getDefaultSensor(android.hardware.Sensor.TYPE_GRAVITY) ?: sensors?.getDefaultSensor(android.hardware.Sensor.TYPE_ACCELEROMETER))
             ?.let { sensors?.registerListener(gravityListener, it, android.hardware.SensorManager.SENSOR_DELAY_UI) }
     }
+    @Volatile private var gravityRef: FloatArray? = null
+    @Volatile private var stillSince = SystemClock.elapsedRealtime()
+    private fun stillMs() = SystemClock.elapsedRealtime() - stillSince
+
+    /** Countdown shown before an automatic step (null: none). */
+    var countdown by mutableStateOf<Int?>(null)
+    var countdownText by mutableStateOf("")
+    private var autoCalibDone = false
+    private var autoJob: Job? = null
+
+    /**
+     * Step 1 -> 2: once the phone has been still for 2 s on the tripod, calibration starts by itself
+     * after a 3 s countdown (cancelled if the phone moves).
+     */
+    private fun watchStill() {
+        scope.launch {
+            while (true) {
+                delay(250)
+                if (phase != Phase.PREVIEW || recorder == null || autoCalibDone || countdown != null || gravity == null) continue
+                if (stillMs() < 2000) continue
+                autoJob = scope.launch {
+                    countdownText = "폰 고정 확인 · 자동 보정"
+                    voice.say("폰이 고정되었습니다. 보정을 시작합니다")
+                    for (k in 3 downTo 1) {
+                        countdown = k; delay(1000)
+                        if (stillMs() < 1000 || phase != Phase.PREVIEW) { countdown = null; return@launch }
+                    }
+                    countdown = null; autoCalibDone = true; setup()
+                }
+                autoJob?.join()
+            }
+        }
+    }
+
+    /** Step 2: the found rectangle is accepted after 3 s unless the user edits it. */
+    private fun autoConfirm() {
+        autoJob?.cancel()
+        autoJob = scope.launch {
+            countdownText = "기준점 확인 · 자동 진행"
+            for (k in 3 downTo 1) { countdown = k; delay(1000); if (phase != Phase.TAPPING) { countdown = null; return@launch } }
+            countdown = null
+            confirmTaps()
+        }
+    }
+
+    /** Stops an automatic step (the user wants to check or edit). */
+    fun cancelAuto() { autoJob?.cancel(); countdown = null }
+
     private fun gravityJson() = gravity?.let { g -> org.json.JSONArray(g.map { it.toDouble() }) }
     enum class Phase { PREVIEW, CALIBRATING, TAPPING, ARMED, ERROR }
 
@@ -251,6 +305,7 @@ class PracticeController(private val ctx: Context, private val scope: CoroutineS
      */
     fun setup() {
         val r = recorder ?: return
+        cancelAuto(); autoCalibDone = true
         loop?.cancel(); monitor = null; overlay = null
         val mat = Settings.matMode(ctx)
         phase = Phase.CALIBRATING; message = if (mat) "화면 저장 중… 폰을 움직이지 마세요" else "마커 인식 중… 폰과 마커를 움직이지 마세요"
@@ -271,7 +326,11 @@ class PracticeController(private val ctx: Context, private val scope: CoroutineS
                     phase = Phase.TAPPING
                     message = "매트 원 찾는 중…"
                     quads = withContext(anaCtx) { MatAuto.quads(fr.first, Settings.matLayout(ctx), Settings.load(ctx), Settings.dirHint(ctx)) }
-                    if (quads.isNotEmpty()) { showQuad(0); message = "원 4개를 자동으로 찾았습니다. 노란 사각형과 화살표(목표 방향)가 맞으면 [확인]" }
+                    if (quads.isNotEmpty()) {
+                        showQuad(0)
+                        if (Settings.dirHint(ctx) != null) { message = "기준점 4개를 찾았습니다. 노란 사각형과 화살표가 맞지 않으면 [수정]"; autoConfirm() }
+                        else { message = "기준점 4개를 찾았습니다. 처음 한 번은 노란 사각형과 화살표(목표 방향)를 확인하고 [확인]"; voice.say("목표 방향을 확인해 주세요") }
+                    }
                     else {
                         val saved = saveDiagnostic(fr.first)
                         message = "원 4개를 자동으로 찾지 못했습니다. 원 가운데를 0→1→2→3 순서로 눌러 주세요" + (saved?.let { " (진단 사진 저장: $it)" } ?: "")
@@ -300,10 +359,10 @@ class PracticeController(private val ctx: Context, private val scope: CoroutineS
         (0..3).forEach { addTap(q.px.getValue(it)) }
     }
 
-    fun nextQuad() { if (quads.size > 1) showQuad((quadIdx + 1) % quads.size) }
+    fun nextQuad() { cancelAuto(); if (quads.size > 1) showQuad((quadIdx + 1) % quads.size) }
 
     /** Swap which end of the rectangle is the target side. */
-    fun flipDirection() {
+    fun flipDirection() { cancelAuto();
         val fr = tapFrame ?: return
         if (tapVideo.size != 4) return
         val px = (0..3).associateWith { tapVideo[it] }
@@ -319,7 +378,7 @@ class PracticeController(private val ctx: Context, private val scope: CoroutineS
     }
 
     /** Switch to tapping the four circles by hand. */
-    fun manual() { quadIdx = -1; tapVideo.clear(); taps.clear(); message = "원 가운데를 0→1→2→3 순서로 누르세요" }
+    fun manual() { cancelAuto(); quadIdx = -1; tapVideo.clear(); taps.clear(); message = "원 가운데를 0→1→2→3 순서로 누르세요" }
 
     private fun mid(p: DoubleArray, q: DoubleArray) = doubleArrayOf((p[0] + q[0]) / 2, (p[1] + q[1]) / 2)
 
@@ -377,7 +436,7 @@ class PracticeController(private val ctx: Context, private val scope: CoroutineS
     }
 
     /** A tap on the preview at preview-bitmap pixels (x, y): snapped to the printed circle nearby. */
-    fun tap(x: Double, y: Double) {
+    fun tap(x: Double, y: Double) { cancelAuto();
         if (phase != Phase.TAPPING || taps.size >= 4 || quads.isNotEmpty() && quadIdx >= 0) return
         val map = tapMap ?: return
         val fr = tapFrame ?: return
@@ -391,7 +450,7 @@ class PracticeController(private val ctx: Context, private val scope: CoroutineS
         }
     }
 
-    fun undoTap() { if (taps.isNotEmpty()) { taps.removeAt(taps.lastIndex); tapVideo.removeAt(tapVideo.lastIndex) } }
+    fun undoTap() { cancelAuto(); if (taps.isNotEmpty()) { taps.removeAt(taps.lastIndex); tapVideo.removeAt(tapVideo.lastIndex) } }
 
     fun confirmTaps() {
         val fr = tapFrame ?: return
@@ -434,6 +493,7 @@ class PracticeController(private val ctx: Context, private val scope: CoroutineS
         withContext(recCtx) { r.start() }
         phase = Phase.ARMED
         message = "보정 완료 · 카메라 높이 ${"%.2f".format(c.cal.cameraHeightMm / 1000)} m"
+        voice.say("보정 완료. 볼을 놓으세요")
         startLoop()
     }
 
@@ -609,6 +669,7 @@ fun PracticeScreen(onOpen: (String) -> Unit, onBack: () -> Unit) {
         onDispose { pc.close() }
     }
     var aeLock by remember { mutableStateOf(false) }
+    var more by remember { mutableStateOf(false) }
     val portrait = LocalConfiguration.current.orientation == Configuration.ORIENTATION_PORTRAIT
     val aspect = pc.mode?.let { if (portrait) it.size.height.toFloat() / it.size.width else it.size.width.toFloat() / it.size.height } ?: (16f / 9)
 
@@ -668,27 +729,48 @@ fun PracticeScreen(onOpen: (String) -> Unit, onBack: () -> Unit) {
             }
           }
             Column(Modifier.align(Alignment.TopStart).padding(14.dp)) {
-                Text("‹ 홈", color = Color.White, fontSize = 18.sp, modifier = Modifier.clickable { onBack() })
-                Text(pc.mode?.toString() ?: "", color = Color.White.copy(alpha = 0.7f), fontSize = 12.sp)
-                Spacer(Modifier.height(6.dp))
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text("‹ 홈", color = Color.White, fontSize = 18.sp, modifier = Modifier.clickable { onBack() }.padding(end = 8.dp))
+                    val step = when (pc.phase) {
+                        PracticeController.Phase.PREVIEW, PracticeController.Phase.ERROR -> 1
+                        PracticeController.Phase.CALIBRATING, PracticeController.Phase.TAPPING -> 2
+                        PracticeController.Phase.ARMED -> 3
+                    }
+                    listOf("1 폰 고정", "2 자동 보정", "3 볼 놓고 퍼트").forEachIndexed { i, l ->
+                        val on = i + 1 == step
+                        Text(l, color = if (on) Color.Black else Color.White.copy(alpha = 0.75f), fontSize = 14.sp, fontWeight = if (on) FontWeight.Bold else FontWeight.Normal,
+                            modifier = Modifier.background(if (on) Color(0xFF00E676) else Color.Black.copy(alpha = 0.5f), RoundedCornerShape(12.dp)).padding(horizontal = 10.dp, vertical = 4.dp))
+                    }
+                }
+                Spacer(Modifier.height(8.dp))
                 val status = when (pc.phase) {
-                    PracticeController.Phase.PREVIEW -> if (Settings.matMode(ctx)) "매트 기준 원 4개가 화면에 모두 보이게 놓고 [준비 완료]를 누르세요" else "마커 4장과 볼이 화면에 모두 보이게 놓고 [준비 완료]를 누르세요"
-                    PracticeController.Phase.TAPPING -> if (pc.taps.size < 4) "${pc.taps.size}번 원 가운데를 누르세요 · " + TAP_HINT[pc.taps.size] else "사각형과 목표 방향(초록 화살표) 확인 후 [확인]"
-                    PracticeController.Phase.CALIBRATING -> "마커 인식 중…"
-                    PracticeController.Phase.ERROR -> "오류"
+                    PracticeController.Phase.PREVIEW -> if (Settings.matMode(ctx)) "매트의 기준점 4개가 화면에 다 보이게 폰을 고정하세요. 폰이 멈추면 자동으로 보정합니다" else "마커 4장이 화면에 다 보이게 폰을 고정하고 [지금 보정]을 누르세요"
+                    PracticeController.Phase.TAPPING -> if (pc.taps.size < 4) "${pc.taps.size}번 원 가운데를 누르세요 · " + TAP_HINT[pc.taps.size] else "노란 사각형과 초록 화살표(목표 방향)를 확인하세요"
+                    PracticeController.Phase.CALIBRATING -> "보정 중… 폰을 움직이지 마세요"
+                    PracticeController.Phase.ERROR -> "문제가 생겼습니다 · [지금 보정]으로 다시 시도"
                     PracticeController.Phase.ARMED -> when (pc.monitorState) {
-                        PreviewMonitor.State.WAIT_BALL -> "볼을 매트 위에 놓고 잠시 기다리세요 (인식 안 되면 [수동 퍼트])"
+                        PreviewMonitor.State.WAIT_BALL -> "볼을 매트 위 출발 위치에 놓으세요"
                         PreviewMonitor.State.READY -> "준비됨 · 퍼트하세요"
                         PreviewMonitor.State.MOVING -> "볼 이동 중"
-                        PreviewMonitor.State.COOLDOWN -> "퍼트 인식 · 분석 중"
+                        PreviewMonitor.State.COOLDOWN -> "분석 중"
                     }
                 }
                 Text(status, color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold,
                     modifier = Modifier.background(Color.Black.copy(alpha = 0.45f), RoundedCornerShape(6.dp)).padding(8.dp))
                 pc.message?.let { Text(it, color = if (pc.phase == PracticeController.Phase.ERROR) Color(0xFFFFC107) else Color.White, fontSize = 14.sp) }
-                if (pc.diagText.isNotEmpty()) Text(pc.diagText, color = Color(0xFFFFEB3B), fontSize = 11.sp, lineHeight = 13.sp,
+                if (more && pc.diagText.isNotEmpty()) Text(pc.diagText, color = Color(0xFFFFEB3B), fontSize = 11.sp, lineHeight = 13.sp,
                     modifier = Modifier.background(Color.Black.copy(alpha = 0.6f)).padding(4.dp))
+                if (more) Text(pc.mode?.toString() ?: "", color = Color.White.copy(alpha = 0.7f), fontSize = 12.sp)
                 if (pc.analyzing > 0) Text("분석 중…", color = Color(0xFF00E676), fontSize = 16.sp)
+            }
+            pc.countdown?.let { n ->
+                Column(Modifier.align(Alignment.Center).background(Color.Black.copy(alpha = 0.6f), RoundedCornerShape(16.dp)).padding(20.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text(pc.countdownText, color = Color.White, fontSize = 18.sp)
+                    Text("$n", color = Color(0xFF00E676), fontSize = 64.sp, fontWeight = FontWeight.Bold)
+                    OutlinedButton(colors = darkButton(), border = BorderStroke(1.dp, Color.White.copy(alpha = 0.8f)), onClick = { pc.cancelAuto() }) {
+                        Text(if (pc.phase == PracticeController.Phase.TAPPING) "수정" else "취소", color = Color.White, fontSize = 16.sp)
+                    }
+                }
             }
             if (pc.phase == PracticeController.Phase.TAPPING) FlowRow(Modifier.align(Alignment.BottomStart).padding(14.dp), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Button(onClick = { pc.confirmTaps() }, enabled = pc.taps.size == 4) { Text("확인", fontSize = 16.sp) }
@@ -699,14 +781,19 @@ fun PracticeScreen(onOpen: (String) -> Unit, onBack: () -> Unit) {
                 OutlinedButton(colors = darkButton(), border = BorderStroke(1.dp, Color.White.copy(alpha = 0.8f)), onClick = { pc.setup() }) { Text("다시 촬영", color = Color.White) }
             } else FlowRow(Modifier.align(Alignment.BottomStart).padding(14.dp), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Button(onClick = { pc.setup() }, enabled = pc.phase != PracticeController.Phase.CALIBRATING && pc.mode != null) {
-                    Text(if (pc.phase == PracticeController.Phase.ARMED) "다시 보정" else "준비 완료", fontSize = 16.sp)
+                    Text(if (pc.phase == PracticeController.Phase.ARMED) "다시 보정" else "지금 보정", fontSize = 16.sp)
                 }
-                OutlinedButton(colors = darkButton(), border = BorderStroke(1.dp, Color.White.copy(alpha = 0.8f)), onClick = { pc.rotatePreview() }, enabled = pc.phase != PracticeController.Phase.ARMED && pc.phase != PracticeController.Phase.CALIBRATING) {
-                    Text("화면 회전", color = Color.White)
+                OutlinedButton(colors = darkButton(), border = BorderStroke(1.dp, Color.White.copy(alpha = 0.8f)), onClick = { more = !more }) {
+                    Text(if (more) "접기" else "더보기", color = Color.White)
                 }
-                if (pc.phase == PracticeController.Phase.ARMED) OutlinedButton(colors = darkButton(), border = BorderStroke(1.dp, Color.White.copy(alpha = 0.8f)), onClick = { pc.manualPutt() }) { Text("수동 퍼트", color = Color.White) }
-                OutlinedButton(colors = darkButton(), border = BorderStroke(1.dp, Color.White.copy(alpha = 0.8f)), onClick = { aeLock = !pc.aeLocked; pc.setAeLock(aeLock) }) {
-                    Text(if (pc.aeLocked) "노출 고정됨" else "노출 고정", color = Color.White)
+                if (more) {
+                    OutlinedButton(colors = darkButton(), border = BorderStroke(1.dp, Color.White.copy(alpha = 0.8f)), onClick = { pc.rotatePreview() }, enabled = pc.phase != PracticeController.Phase.ARMED && pc.phase != PracticeController.Phase.CALIBRATING) {
+                        Text("화면 회전", color = Color.White)
+                    }
+                    if (pc.phase == PracticeController.Phase.ARMED) OutlinedButton(colors = darkButton(), border = BorderStroke(1.dp, Color.White.copy(alpha = 0.8f)), onClick = { pc.manualPutt() }) { Text("수동 퍼트", color = Color.White) }
+                    OutlinedButton(colors = darkButton(), border = BorderStroke(1.dp, Color.White.copy(alpha = 0.8f)), onClick = { aeLock = !pc.aeLocked; pc.setAeLock(aeLock) }) {
+                        Text(if (pc.aeLocked) "노출 고정됨" else "노출 고정", color = Color.White)
+                    }
                 }
             }
         }
