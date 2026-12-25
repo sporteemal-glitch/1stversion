@@ -1,6 +1,8 @@
 package kr.putt.mvp.ui
 
 import kr.putt.mvp.TestLog
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import kr.putt.analysis.Metrics
 
 import android.app.Activity
@@ -705,38 +707,42 @@ private fun AdaptiveRowColumn(
 
 @Composable
 private fun ResultPanel(sessions: List<Session>, onOpen: (String) -> Unit, modifier: Modifier) {
-    Column(modifier.background(Color(0xFF14201A)).padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text("이번 연습 ${sessions.size}회", color = Color.White.copy(alpha = 0.7f), fontSize = 13.sp)
+    Column(modifier.background(Color(0xFF14201A)).verticalScroll(rememberScrollState()).padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         val s = sessions.firstOrNull()
         if (s == null) {
             Text("퍼트하면 결과가 여기에 바로 표시됩니다", color = Color.White, fontSize = 15.sp)
             return@Column
         }
+        Text("${sessions.size}번째 퍼트", color = Color.White.copy(alpha = 0.7f), fontSize = 13.sp)
         val p = s.putts.first()
-        @Composable fun big(label: String, value: String, unit: String) {
-            Column {
+        @Composable fun big(label: String, value: String, unit: String, m: Modifier) {
+            Column(m) {
                 Text(label, color = Color.White.copy(alpha = 0.65f), fontSize = 12.sp)
                 Row(verticalAlignment = Alignment.Bottom) {
-                    Text(value, color = Color.White, fontSize = 30.sp, fontWeight = FontWeight.Bold)
-                    Text(" $unit", color = Color.White.copy(alpha = 0.65f), fontSize = 13.sp, modifier = Modifier.padding(bottom = 4.dp))
+                    Text(value, color = Color.White, fontSize = 24.sp, fontWeight = FontWeight.Bold)
+                    Text(" $unit", color = Color.White.copy(alpha = 0.65f), fontSize = 12.sp, modifier = Modifier.padding(bottom = 3.dp))
                 }
             }
         }
         val ctx = LocalContext.current
         val hole = Settings.holeMm(ctx)
-        val entry = kr.putt.analysis.Metrics.speedAt(p, hole, s.rollDecelRef ?: p.rollDecelMps2)
-        big("임팩트 볼 스피드", "%.2f".format(p.launchSpeedMps), "m/s")
-        big("출발 방향", (if (p.startDirectionDeg >= 0) "좌 " else "우 ") + "%.1f".format(abs(p.startDirectionDeg)), "°")
-        big("트루 롤 시작", p.skidDistanceMm?.let { "%.0f".format(it / 10) } ?: "-", "cm")
-        big("엔트리 스피드 (홀 ${"%.1f".format(hole / 1000)} m)", entry?.let { if (it <= 0.0) "홀 전 정지" else "%.2f".format(it) } ?: "-", if (entry != null && entry > 0) "m/s" else "")
-        big(if (p.stoppedInView) "총 거리" else "예상 총 거리", p.totalDistanceMm?.let { "%.2f".format(it / 1000) } ?: "-", "m")
+        val rd = PuttReading(p, s, hole)
+        val entry = rd.entryMps
+        ReadingLines(rd, dark = true)
+        PuttPicture(p, rd, dark = true, modifier = Modifier.fillMaxWidth().height(100.dp))
+        Row {
+            big("임팩트 볼 스피드", "%.2f".format(p.launchSpeedMps), "m/s", Modifier.weight(1f))
+            big("출발 방향", (if (p.startDirectionDeg >= 0) "좌 " else "우 ") + "%.1f".format(abs(p.startDirectionDeg)), "°", Modifier.weight(1f))
+        }
+        Row {
+            big("트루 롤 시작", p.skidDistanceMm?.let { "%.0f".format(it / 10) } ?: "-", "cm", Modifier.weight(1f))
+            big("엔트리 (홀 ${"%.1f".format(hole / 1000)} m)", entry?.let { if (it <= 0.0) "홀 전" else "%.2f".format(it) } ?: "-", if (entry != null && entry > 0) "m/s" else "", Modifier.weight(1f))
+        }
+        big(if (p.stoppedInView) "총 거리" else "예상 총 거리", p.totalDistanceMm?.let { "%.2f".format(it / 1000) } ?: "-", "m", Modifier)
         if (s.rollDecelRef != null) Text("거리 예측: 최근 ${s.rollDecelRefN}회 구름 감속 중앙값 ${"%.3f".format(s.rollDecelRef)} m/s²", color = Color.White.copy(alpha = 0.55f), fontSize = 11.sp)
         ActualDistance(s.id, p, dark = true)
         OutlinedButton(colors = darkButton(), border = BorderStroke(1.dp, Color.White.copy(alpha = 0.8f)), onClick = { onOpen(s.id) }, modifier = Modifier.fillMaxWidth()) { Text("자세히", color = Color.White) }
         Spacer(Modifier.height(4.dp))
-        sessions.drop(1).take(4).forEachIndexed { i, o ->
-            val q = o.putts.first()
-            Text("${sessions.size - 1 - i}회  %.2f m/s  %.1f°".format(q.launchSpeedMps, q.startDirectionDeg), color = Color.White.copy(alpha = 0.75f), fontSize = 13.sp)
-        }
+        SessionSummary(sessions, hole, dark = true)
     }
 }

@@ -304,20 +304,22 @@ fun ResultScreen(sessionId: String, onAgain: () -> Unit, onHome: () -> Unit) {
         val portrait = LocalConfiguration.current.orientation == Configuration.ORIENTATION_PORTRAIT
         if (portrait) {
             Column(Modifier.fillMaxWidth().weight(1f).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                val rd = PuttReading(p, s, Settings.holeMm(LocalContext.current))
+                ReadingLines(rd, dark = false)
+                PuttPicture(p, rd, dark = false, modifier = Modifier.fillMaxWidth().height(150.dp))
                 MetricsBlock(p, s)
-                Text("볼 경로 (위에서 본 모습, 눈금 50 cm)", color = Muted, fontSize = 13.sp)
-                TrackView(p, Modifier.fillMaxWidth().height(170.dp))
                 Text("거리별 속도 (점: 측정, 선: 스키드·구름 모델)", color = Muted, fontSize = 13.sp)
                 SpeedView(p, Modifier.fillMaxWidth().height(180.dp))
             }
         } else {
             Row(Modifier.fillMaxWidth().weight(1f), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
                 Column(Modifier.weight(1f).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    val rd = PuttReading(p, s, Settings.holeMm(LocalContext.current))
+                    ReadingLines(rd, dark = false)
                     MetricsBlock(p, s)
                 }
                 Column(Modifier.weight(1f)) {
-                    Text("볼 경로 (위에서 본 모습, 눈금 50 cm)", color = Muted, fontSize = 13.sp)
-                    TrackView(p, Modifier.fillMaxWidth().weight(1f))
+                    PuttPicture(p, PuttReading(p, s, Settings.holeMm(LocalContext.current)), dark = false, modifier = Modifier.fillMaxWidth().weight(1f))
                     Text("거리별 속도 (점: 측정, 선: 스키드·구름 모델)", color = Muted, fontSize = 13.sp)
                     SpeedView(p, Modifier.fillMaxWidth().weight(1f))
                 }
