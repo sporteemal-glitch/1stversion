@@ -76,6 +76,9 @@ class PlaneCalibration private constructor(
     val matHalfWidthMm: Double? = null,
 ) {
     /** Image polygon (convex hull) of the mat strip |y| <= matHalfWidthMm, or null. */
+    /** Plane normal in camera coordinates (for comparison with the phone's gravity sensor). */
+    fun normalCam(): DoubleArray = doubleArrayOf(n.x, n.y, n.z)
+
     fun matPolygon(w: Int, h: Int): List<DoubleArray>? {
         val hw = matHalfWidthMm ?: return null
         val pts = ArrayList<org.opencv.core.Point>()

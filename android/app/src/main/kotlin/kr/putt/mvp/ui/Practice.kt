@@ -105,6 +105,18 @@ import kotlin.math.max
  */
 class PracticeController(private val ctx: Context, private val scope: CoroutineScope) {
     private val voice = kr.putt.mvp.Voice(ctx)
+    // phone tilt: gravity in device coordinates (m/s^2), for calibration without the mat
+    @Volatile private var gravity: FloatArray? = null
+    private val sensors = ctx.getSystemService(android.hardware.SensorManager::class.java)
+    private val gravityListener = object : android.hardware.SensorEventListener {
+        override fun onSensorChanged(e: android.hardware.SensorEvent) { gravity = e.values.copyOf(3) }
+        override fun onAccuracyChanged(s: android.hardware.Sensor?, a: Int) {}
+    }
+    init {
+        (sensors?.getDefaultSensor(android.hardware.Sensor.TYPE_GRAVITY) ?: sensors?.getDefaultSensor(android.hardware.Sensor.TYPE_ACCELEROMETER))
+            ?.let { sensors?.registerListener(gravityListener, it, android.hardware.SensorManager.SENSOR_DELAY_UI) }
+    }
+    private fun gravityJson() = gravity?.let { g -> org.json.JSONArray(g.map { it.toDouble() }) }
     enum class Phase { PREVIEW, CALIBRATING, TAPPING, ARMED, ERROR }
 
     val mode = HighSpeedModes.best(ctx)
@@ -410,6 +422,13 @@ class PracticeController(private val ctx: Context, private val scope: CoroutineS
             put("matMode", Settings.matMode(ctx)); put("settings", org.json.JSONObject(Settings.raw(ctx) as Map<*, *>))
             put("markers", org.json.JSONObject().apply { (0..3).forEach { i -> c.cal.markerXY[i]?.let { put("$i", org.json.JSONArray(it.toList())) } } })
             put("mapScore", map.score); put("bitmap", "${bmpW}x$bmpH"); put("ballPreviewPx", PreviewMonitor(c, map).ballDiameter())
+            gravityJson()?.let { put("gravity", it) }
+            put("displayRotation", displayRotationDegrees(ctx))
+            runCatching { put("lens", kr.putt.mvp.lensInfo(ctx, r.mode.cameraId)) }
+            put("calib", org.json.JSONObject().apply {
+                put("fx", c.cal.fx); put("fy", c.cal.fy); put("cx", c.cal.cx); put("cy", c.cal.cy)
+                put("normalCam", org.json.JSONArray(c.cal.normalCam().toList()))
+            })
         }
         monitor = PreviewMonitor(c, map)
         withContext(recCtx) { r.start() }
@@ -521,6 +540,7 @@ class PracticeController(private val ctx: Context, private val scope: CoroutineS
                 val clip = withContext(Dispatchers.IO) { TestLog.keepClip(ctx, f, if (ok) "ok" else "fail") }
                 TestLog.event(ctx, "analysis") {
                     put("ok", ok); put("clip", clip); put("sec", sec); put("frames", frames); put("droppedInFile", dropped); put("offSec", off)
+                    gravityJson()?.let { put("gravity", it) }
                     put("preSec", preSec); put("lenSec", lenSec); startPx?.let { put("startVideo", org.json.JSONArray(it.toList())) }
                     res.message?.let { put("msg", it) }
                     put("putts", org.json.JSONArray().apply { res.putts.forEach { p -> put(org.json.JSONObject().apply {
@@ -542,8 +562,8 @@ class PracticeController(private val ctx: Context, private val scope: CoroutineS
                     voice.say(PuttReading(sv.putts.first(), sv, Settings.holeMm(ctx)).speech(sv.putts.first()), interrupt = true)
                 } else {
                     val saved = withContext(anaCtx) { saveClip(f) }
-                    message = "퍼트를 인식하지 못했습니다 (${"%.1f".format(sec)}초, ${frames}프레임)" + (saved?.let { " · 영상 저장: $it" } ?: "")
-                    voice.say("인식 실패", interrupt = true)
+                    message = "퍼트가 아닌 동작으로 보고 무시했습니다 (${"%.1f".format(sec)}초)" + (saved?.let { " · 영상 저장: $it" } ?: "")
+                    // all failures in the tests were not putts (balls raked back): no voice
                 }
             } catch (e: Exception) {
                 TestLog.event(ctx, "analysis_error") { put("error", e.toString()) }
@@ -568,6 +588,7 @@ class PracticeController(private val ctx: Context, private val scope: CoroutineS
 
     fun close() {
         voice.close()
+        sensors?.unregisterListener(gravityListener)
         loop?.cancel()
         recorder?.close(); recorder = null
         recCtx.close(); anaCtx.close(); monCtx.close()

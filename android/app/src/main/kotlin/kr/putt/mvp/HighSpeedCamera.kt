@@ -213,3 +213,17 @@ object PreviewRotation {
         return v
     }
 }
+
+/** Lens and sensor geometry of [cameraId], logged for calibration without the mat. */
+fun lensInfo(ctx: Context, cameraId: String): org.json.JSONObject = org.json.JSONObject().apply {
+    val ch = ctx.getSystemService(CameraManager::class.java).getCameraCharacteristics(cameraId)
+    fun arr(v: FloatArray?) = v?.let { org.json.JSONArray(it.map { x -> x.toDouble() }) }
+    put("cameraId", cameraId)
+    arr(ch.get(CameraCharacteristics.LENS_INFO_AVAILABLE_FOCAL_LENGTHS))?.let { put("focalMm", it) }
+    ch.get(CameraCharacteristics.SENSOR_INFO_PHYSICAL_SIZE)?.let { put("sensorMm", org.json.JSONArray(listOf(it.width.toDouble(), it.height.toDouble()))) }
+    ch.get(CameraCharacteristics.SENSOR_INFO_PIXEL_ARRAY_SIZE)?.let { put("pixelArray", org.json.JSONArray(listOf(it.width, it.height))) }
+    ch.get(CameraCharacteristics.SENSOR_INFO_ACTIVE_ARRAY_SIZE)?.let { put("activeArray", org.json.JSONArray(listOf(it.left, it.top, it.width(), it.height()))) }
+    arr(ch.get(CameraCharacteristics.LENS_INTRINSIC_CALIBRATION))?.let { put("intrinsics", it) }
+    arr(ch.get(CameraCharacteristics.LENS_DISTORTION))?.let { put("distortion", it) }
+    ch.get(CameraCharacteristics.SENSOR_ORIENTATION)?.let { put("sensorOrientation", it) }
+}
