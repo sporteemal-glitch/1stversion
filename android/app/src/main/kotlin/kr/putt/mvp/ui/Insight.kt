@@ -64,6 +64,24 @@ class PuttReading(p: PuttResult, s: Session, val holeMm: Double) {
         }
 }
 
+/** What is spoken after a putt: speed, start direction, line at the hole, pace. */
+fun PuttReading.speech(p: PuttResult): String {
+    val parts = ArrayList<String>()
+    parts.add("속도 %.1f".format(p.launchSpeedMps))
+    val a = kotlin.math.abs(angleDeg)
+    parts.add(if (a < 0.15) "방향 정면" else (if (angleDeg >= 0) "왼쪽 " else "오른쪽 ") + "%.1f도".format(a))
+    val cm = kotlin.math.abs(lateralAtHoleMm) / 10
+    parts.add(if (kotlin.math.abs(lateralAtHoleMm) <= Judge.HOLE_RADIUS_MM) "홀 안쪽" else (if (lateralAtHoleMm >= 0) "홀 왼쪽 " else "홀 오른쪽 ") + "%.0f센티".format(cm))
+    pastHoleMm?.let { past ->
+        parts.add(when {
+            past < 0 -> "짧음, %.0f센티 전".format(-past / 10)
+            past <= Judge.PACE_LONG_MM -> "적정, %.0f센티 지나".format(past / 10)
+            else -> "강함, %.0f센티 지나".format(past / 10)
+        })
+    }
+    return parts.joinToString(". ")
+}
+
 /** Two lines: direction and pace, in words. */
 @Composable
 fun ReadingLines(r: PuttReading, dark: Boolean) {

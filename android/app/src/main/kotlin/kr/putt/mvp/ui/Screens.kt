@@ -489,6 +489,13 @@ fun SettingsScreen(onBack: () -> Unit) {
     )
     Page("설정", onBack = { Settings.save(ctx, values); onBack() }) {
         Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("음성 안내", color = Ink, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                listOf("on" to "켜기 (퍼트 후 결과를 읽어 줌)", "off" to "끄기").forEach { (k, l) ->
+                    if (values["voice"] == k) Button(onClick = {}) { Text(l) } else OutlinedButton(onClick = { values["voice"] = k }) { Text(l) }
+                }
+            }
+            Spacer(Modifier.height(8.dp))
             Text("홀 거리", color = Ink, fontSize = 16.sp, fontWeight = FontWeight.Bold)
             OutlinedTextField(
                 value = values["hole"] ?: "", onValueChange = { values["hole"] = it }, label = { Text("볼 출발 위치에서 홀까지 (m) · 엔트리 스피드 계산용") }, singleLine = true,

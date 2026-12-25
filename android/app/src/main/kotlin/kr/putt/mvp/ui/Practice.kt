@@ -104,6 +104,7 @@ import kotlin.math.max
  * result appears on screen while recording continues for the next putt.
  */
 class PracticeController(private val ctx: Context, private val scope: CoroutineScope) {
+    private val voice = kr.putt.mvp.Voice(ctx)
     enum class Phase { PREVIEW, CALIBRATING, TAPPING, ARMED, ERROR }
 
     val mode = HighSpeedModes.best(ctx)
@@ -427,7 +428,10 @@ class PracticeController(private val ctx: Context, private val scope: CoroutineS
                         m?.ballOverlay()?.let { put("ballPreview", org.json.JSONArray(it.toList())) }
                         m?.restVideo()?.let { put("restVideo", org.json.JSONArray(it.toList())) }
                     }
-                    scope.launch { monitorState = s }
+                    scope.launch {
+                        if (s == PreviewMonitor.State.READY && monitorState != PreviewMonitor.State.READY) voice.say("준비")
+                        monitorState = s
+                    }
                 }
                 override fun onPutt(startMs: Long, endMs: Long) {
                     val sp = monitor?.puttStartVideo()
@@ -534,9 +538,12 @@ class PracticeController(private val ctx: Context, private val scope: CoroutineS
                     val res2 = if (med == null) res else res.copy(putts = res.putts.mapIndexed { i, q -> if (i == 0) q.copy(totalDistanceMm = Metrics.totalWith(q, med.first) ?: q.totalDistanceMm) else q })
                     sessions.add(0, Store.save(ctx, f.name, res2, sec, med?.first, med?.second ?: 0))
                     message = "저장됨 · 분석 ${"%.1f".format(sec)}초 (${frames}프레임)"
+                    val sv = sessions.first()
+                    voice.say(PuttReading(sv.putts.first(), sv, Settings.holeMm(ctx)).speech(sv.putts.first()), interrupt = true)
                 } else {
                     val saved = withContext(anaCtx) { saveClip(f) }
                     message = "퍼트를 인식하지 못했습니다 (${"%.1f".format(sec)}초, ${frames}프레임)" + (saved?.let { " · 영상 저장: $it" } ?: "")
+                    voice.say("인식 실패", interrupt = true)
                 }
             } catch (e: Exception) {
                 TestLog.event(ctx, "analysis_error") { put("error", e.toString()) }
@@ -560,6 +567,7 @@ class PracticeController(private val ctx: Context, private val scope: CoroutineS
     }
 
     fun close() {
+        voice.close()
         loop?.cancel()
         recorder?.close(); recorder = null
         recCtx.close(); anaCtx.close(); monCtx.close()

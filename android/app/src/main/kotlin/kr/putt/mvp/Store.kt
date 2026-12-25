@@ -154,6 +154,8 @@ object Settings {
         ctx.getSharedPreferences("actual", Context.MODE_PRIVATE).edit().apply { if (mm == null) remove(id) else putString(id, mm.toString()) }.apply()
     }
 
+    fun voiceOn(ctx: Context): Boolean = ctx.getSharedPreferences(P, Context.MODE_PRIVATE).getString("voice", "on") != "off"
+
     fun saveDirHint(ctx: Context, d: DoubleArray) {
         ctx.getSharedPreferences(P, Context.MODE_PRIVATE).edit().putString("matDir", "${d[0]},${d[1]}").apply()
     }
@@ -161,7 +163,7 @@ object Settings {
     fun raw(ctx: Context): Map<String, String> {
         val sp = ctx.getSharedPreferences(P, Context.MODE_PRIVATE)
         return (keys + "marker").associateWith { sp.getString(it, "") ?: "" } +
-            matKeys.associate { (k, def) -> k to (sp.getString(k, null) ?: def) } + ("calMode" to (sp.getString("calMode", "mat") ?: "mat")) + ("hole" to (sp.getString("hole", null) ?: "1.8"))
+            matKeys.associate { (k, def) -> k to (sp.getString(k, null) ?: def) } + ("calMode" to (sp.getString("calMode", "mat") ?: "mat")) + ("hole" to (sp.getString("hole", null) ?: "1.8")) + ("voice" to (sp.getString("voice", null) ?: "on"))
     }
 
     fun save(ctx: Context, values: Map<String, String>) {
